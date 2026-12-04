@@ -108,8 +108,8 @@ def validate_config(config):
     if any(not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', value) for value in serials) or serials[0] == serials[1]:
         raise ValueError('Configure two distinct wrist camera serials')
     url = urlsplit(wrist['url'])
-    if url.scheme != 'http' or not url.hostname or not url.port or url.path or url.query or url.fragment or url.username is not None:
-        raise ValueError('refinement.url must be an HTTP service origin with an explicit port')
+    if url.scheme != 'http' or not url.hostname or not url.port or url.path not in ('', '/wrist') or url.query or url.fragment or url.username is not None:
+        raise ValueError('refinement.url must be an HTTP service endpoint with an explicit port')
     if type(config.get('detection_attempts')) is not int or config['detection_attempts'] < 1:
         raise ValueError('detection_attempts must be a positive integer')
     if type(wrist['seed']) is not int or not 0 <= wrist['seed'] < 2**32:

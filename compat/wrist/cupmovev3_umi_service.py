@@ -9,11 +9,10 @@ from contextlib import closing
 from hashlib import sha256 as image_digest
 import json
 import zlib
-from kata.modules import call, serve
+from kata.modules import serve
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
-from zipfile import ZipFile
 
 import cv2
 import numpy as np
@@ -135,9 +134,6 @@ class CupMoveUmiService:
         side = context.get('side')
         if side not in SIDES:
             raise ValueError('Expected right or left active hand')
-        # Accept recorded/raw clients through the same independent detector.
-        if 'detector_sha256' not in observation:
-            observation = call("perception", "masks", observation)
         if any(observation.get(k) != v for k,v in self.mask_identity.items()):
             raise ValueError("Perception detector or calibration differs from UMI")
         triples, identities, palms, fingers = self.decode_history(observation, finger_input=self.policy.finger_input)
@@ -166,26 +162,6 @@ class CupMoveUmiService:
                     camera_cup_visibility=visibility, cache_hits=hits)
 
 
-def recorded_check(policy, bundle):
-    cases = json.loads((bundle / 'recorded_check.json').read_text())
-    results = []
-    with ZipFile(bundle / 'recorded_rgb.zip') as images:
-        for case in cases:
-            for tick in case['observation']['history']:
-                for camera in tick['cameras'].values():
-                    camera['jpeg_b64'] = base64.b64encode(images.read(camera.pop('asset'))).decode('ascii')
-            response = policy.infer(case['observation'], case['context'])
-            deviation = np.asarray(response['action']) - np.asarray(case['expected_action'])
-            position_mm = float(np.linalg.norm(deviation[:3]) * 1000)
-            rotation_deg = float(np.rad2deg(np.linalg.norm(deviation[3:])))
-            if position_mm > .01 or rotation_deg > .01:
-                raise ValueError(f"{response['side']} UMI action differs from replay by {position_mm:.5f} mm / {rotation_deg:.5f} deg")
-            results.append(dict(side=response['side'], position_difference_mm=position_mm, rotation_vector_difference_deg=rotation_deg,
-                                inference_ms=response['inference_ms']))
-    policy.reset()
-    return results
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
@@ -193,14 +169,16 @@ def main():
     mode.add_argument('--port', type=int)
     mode.add_argument('--check', action='store_true')
     args = parser.parse_args()
+    if args.check:
+        from kata.http_client import request_json
+        print(json.dumps(request_json("POST", "http://executor:8080/wrist/check", {"bundle":args.bundle.name},
+                                      timeout=None)), flush=True)
+        return
     cv2.setNumThreads(1)
     torch.set_num_threads(2)
     with closing(CupMoveUmiService(args.bundle)) as policy:
-        checks = recorded_check(policy, args.bundle)
-        print(json.dumps({**policy.health(), 'recorded_checks': checks}), flush=True)
-        if not args.check:
-            from kata.trajectory.wrist_dp import WristDP
-            serve(WristDP(policy, args.bundle), args.port, max_request_bytes=64 * 1024 * 1024)
+        from kata.trajectory.wrist_dp import WristDP
+        serve(WristDP(policy, args.bundle), args.port, max_request_bytes=64 * 1024 * 1024)
 
 
 if __name__ == '__main__':

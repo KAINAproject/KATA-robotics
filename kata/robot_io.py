@@ -200,6 +200,11 @@ class RobotIO:
         self.session = None
 
     def handle(self, route, job):
+        if "args" in job:
+            args = job["args"]
+            if args.keys() & {"run_id", "mode", "profile", "step", "token", "operation", "args"}:
+                raise ValueError("Reserved motion arguments")
+            job = dict(job, **args)
         directory = run_dir(job)
         with self.lock:
             session = self.session
@@ -234,6 +239,11 @@ class RobotIO:
         if route != "feedback" and job.get("token") != session.token:
             raise ValueError("Motion session changed")
         session.check()
+        if route == "play":
+            state = session.submit(job)
+            while not state["done"]:
+                state = session.segment_state(dict(job, wait=.2))
+            return state
         if route == "segment":
             return session.submit(job)
         if route in {"state","cut"}:

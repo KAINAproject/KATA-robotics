@@ -8,6 +8,7 @@ import signal
 from threading import Thread
 
 from .dispatch import SkillDispatcher
+from .modules import error_detail
 from .tasks import Conflict, TaskRunner
 
 
@@ -23,12 +24,33 @@ def handler(runner):
             self.wfile.write(body)
 
         def do_GET(self):
+            if self.path == "/wrist/health":
+                try:
+                    return self.reply(200, runner.run_step.invoke("describe-wrist", {"args":{}}))
+                except Exception as exc:
+                    return self.reply(503, {"error":error_detail(exc)})
             if self.path == "/api/status":
                 self.reply(200, runner.status())
             else:
                 self.reply(404, {"error": "Unknown route"})
 
         def do_POST(self):
+            if self.path in {"/wrist/infer", "/wrist/reset", "/wrist/check"}:
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 <= size <= 64 * 1024 * 1024:
+                        raise ValueError("Invalid wrist message size")
+                    data = json.loads(self.rfile.read(size)) if size else {}
+                    dispatcher = runner.run_step
+                    if self.path == "/wrist/infer":
+                        result = dispatcher.wrist_infer(data["observation"], data["context"])
+                    elif self.path == "/wrist/check":
+                        result = {"recorded_checks":dispatcher.check_wrist(data["bundle"])}
+                    else:
+                        result = dispatcher.invoke("reset-wrist", {"args":{}})
+                    return self.reply(200, result)
+                except Exception as exc:
+                    return self.reply(409, {"error":error_detail(exc)})
             if self.path not in {"/api/start", "/api/home", "/api/stop"}:
                 return self.reply(404, {"error": "Unknown route"})
             try:
@@ -58,7 +80,11 @@ def main():
     runs.mkdir(exist_ok=True, parents=True)
     with (runs / ".executor.lock").open("a") as owner:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        runner = TaskRunner(Path("/kata/library"), runs, os.environ["KATA_MODE"], SkillDispatcher())
+        library = Path("/kata/library")
+        dispatcher = SkillDispatcher(library)
+        identity = dispatcher.invoke("describe-wrist", {"args":{}})
+        print(json.dumps({"recorded_checks": dispatcher.check_wrist(identity["bundle"])}), flush=True)
+        runner = TaskRunner(library, runs, os.environ["KATA_MODE"], dispatcher)
         with ThreadingHTTPServer(("0.0.0.0", 8080), handler(runner)) as server:
             def shutdown(*args):
                 runner.stop.set()

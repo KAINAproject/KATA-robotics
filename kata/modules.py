@@ -11,16 +11,16 @@ from threading import Event, Thread
 from uuid import UUID
 
 from .detection import ObservationUnavailable, RunSignal, TargetNotDetected
-from .http_client import request_json
+from .skill_dialog import SkillDialogs
 
 RUNS = Path(os.environ.get("KATA_RUNS", "/runs"))
 MODE = os.environ.get("KATA_MODE", "recorded")
 SKILL_SERVICES = {
+    "robot-io": "http://robot-io:8080",
     "perception": "http://perception:8080",
     "trajectory/reference-ik": "http://reference-ik:8080",
     "trajectory/wrist-dp": "http://wrist-dp:8081",
 }
-SERVICES = {**SKILL_SERVICES, "robot-io": "http://robot-io:8080"}
 
 
 def read(path):
@@ -52,13 +52,7 @@ def profile_path(job):
     return run_dir(job) / "profiles" / (job["profile"] + ".json")
 
 
-def call(service, route, body, timeout=15):
-    return request_json("POST", SERVICES[service] + "/" + route, body, timeout=timeout)
-
-
-def alive(directory):
-    if (directory / "cancelled").exists():
-        return False
+def owned(directory):
     try:
         with (directory / "owner.lock").open("r") as owner:
             try:
@@ -68,6 +62,10 @@ def alive(directory):
     except FileNotFoundError:
         pass
     return False
+
+
+def alive(directory):
+    return not (directory / "cancelled").exists() and owned(directory)
 
 
 @contextmanager
@@ -135,7 +133,7 @@ def skill_once(service, job):
             raise InterruptedError("実行が終了しました")
         write(request, identity)
         try:
-            result = service.handle("skill", job)
+            result = service.handle(job["operation"], job)
         except Exception as exc:
             write(dest / "failure.json", error_detail(exc))
             raise
@@ -144,6 +142,8 @@ def skill_once(service, job):
 
 
 def serve(service, port=8080, *, max_request_bytes=16 * 1024 * 1024):
+    dialogs = SkillDialogs()
+
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status, result):
             data = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
@@ -172,7 +172,22 @@ def serve(service, port=8080, *, max_request_bytes=16 * 1024 * 1024):
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON object")
                 route = self.path.lstrip("/")
-                result = skill_once(service, body) if route == "skill" else service.handle(route, body)
+                if route == "reply":
+                    result = dialogs.reply(body)
+                elif route in {"dialog/skill", "dialog/action"}:
+                    def run(job):
+                        if route == "dialog/skill":
+                            return skill_once(service, job)
+                        return service.handle(job["operation"], job)
+                    return dialogs.serve(self, body, run, lambda: owned(run_dir(body)), error_detail)
+                elif route == "skill":
+                    result = skill_once(service, body)
+                elif route == "action":
+                    result = service.handle(body["operation"], body)
+                else:
+                    return self.answer(404, {})
+            except (ConnectionResetError, BrokenPipeError):
+                return
             except Exception as exc:
                 self.answer(409, {"error":error_detail(exc)})
             else:

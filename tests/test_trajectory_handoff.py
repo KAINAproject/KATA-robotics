@@ -15,6 +15,15 @@ from tools.reference_ee_kinematics import MODEL_SOURCE, V4_URDF
 
 
 class TrajectoryHandoffTests(TestCase):
+    def test_plan_consumes_observation_value_from_executor_without_a_scene_file(self):
+        observation = dict(coordinate_frame="base", anchors={"right_cup":np.eye(4).tolist()})
+        job = {"inputs":{"initial":observation}}
+        record, anchors = reference_ik.scene(job, "initial", "base")
+        self.assertIs(record, observation)
+        np.testing.assert_array_equal(anchors["right_cup"], np.eye(4))
+        with self.assertRaisesRegex(ValueError, "coordinate frames"):
+            reference_ik.scene(job, "initial", "wrist")
+
     def test_carry_resumes_from_wrist_command_and_blends_fingers_back_to_reference(self):
         job = dict(run_id=str(uuid4()), step=4, mode="live", args={"side":"right"},
                    inputs={"plan":1, "approach":2, "correction":3})
@@ -37,7 +46,7 @@ class TrajectoryHandoffTests(TestCase):
                           joint_contract_sha256=digest(MODEL_SOURCE)))
             checksum = save_arrays(wrist / "correction.npz", commands=corrected)
             modules.write(wrist / "correction.json", dict(side="right", approach_step=2, sha256=checksum))
-            modules.write(wrist / "boundary.json", dict(frame=8, sent_ns=500, command=last_wrist_command.tolist()))
+            job["inputs"]["correction_receipt"] = dict(frame=8, sent_ns=500, command=last_wrist_command.tolist())
             motion = Mock(last_receipt=dict(sent_ns=800, command=joints[21].tolist()))
             with patch.object(reference_ik.RemoteMotion, "for_skill", return_value=motion):
                 reference_ik.carry(job, config, None)
@@ -49,7 +58,7 @@ class TrajectoryHandoffTests(TestCase):
                 self.assertTrue(np.all(sent[1, FINGER_JOINTS] < joints[9, FINGER_JOINTS]))
                 np.testing.assert_array_equal(sent[4:], joints[12:22])
                 # A receipt from the other handoff must never be played as this continuation.
-                modules.write(wrist / "boundary.json", dict(frame=8, sent_ns=500, command=joints[8].tolist()))
+                job["inputs"]["correction_receipt"]["command"] = joints[8].tolist()
                 with self.assertRaisesRegex(ValueError, "last wrist command"):
                     reference_ik.carry(job, config, None)
                 self.assertEqual(motion.segment.call_count, 1)

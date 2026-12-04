@@ -16,7 +16,7 @@ GOLDEN = {
 }
 
 
-def verify(url, runs):
+def verify(url, runs, failure=None):
     def api(name, body=None):
         req = Request(url + "/api/" + name, data=json.dumps(body).encode() if body else None,
                       headers={"Content-Type":"application/json"})
@@ -33,11 +33,41 @@ def verify(url, runs):
             if valid(run):
                 return run
             if run["state"] in {"error","stopped","complete"}:
-                raise AssertionError(run)
+                raise AssertionError((run["state"], run.get("skill"), run.get("message"), run.get("error")))
             time.sleep(.1)
         raise TimeoutError("Task did not reach the expected step")
 
     assert api("status")["mode"] == "recorded"
+    if failure:
+        rid = str(uuid4())
+        table = failure == "empty_table"
+        api("start", {"request_id":rid, "task":"test-empty-table" if table else "test-empty-wrist"})
+        run = wait(rid, lambda run: run["state"] == "error", 90)
+        directory = runs / rid
+        if table:
+            assert run["skill"] == "observe-anchor" and not run["results"]
+            assert run["error"] == {"code":"target_not_detected", "source":"D435", "attempts":3}
+            assert run["io"]["samples"] == 0 and not run["io"]["robot_commands_sent"]
+            assert not (directory / "io-session").exists() and not (directory / "step-2").exists()
+            print("Executor D435 failure: 3 fresh frames, no plan or motion session", flush=True)
+            return
+        assert run["skill"] == "correct-cup-wrist-dp" and len(run["results"]) == 6
+        assert run["error"]["code"] == failure, run["error"]
+        assert not (directory / "step-8").exists()
+        assert not run["io"]["robot_commands_sent"] and run["io"]["fault"] is None
+        events = [json.loads(line) for line in (directory / "skill-calls.jsonl").read_text().splitlines()]
+        assert any(e["skill"] == "stop-motion" and e["event"] == "return" for e in events)
+        if failure == "target_not_detected":
+            assert run["error"]["attempts"] == 3 and run["error"]["source"] == "手首DP（right）"
+            frames = [e["stamp_ns"] for e in events if e["skill"] == "observe-wrist-history" and e["event"] == "return"]
+            assert len(frames) == 3 and frames[0] < frames[1] < frames[2]
+        log = directory / "robot-io.jsonl"
+        size = log.stat().st_size
+        time.sleep(.15)
+        assert log.stat().st_size == size
+        print(f"Executor wrist failure: {failure}; simulated I/O stopped, no carry", flush=True)
+        return
+
     rid = str(uuid4())
     start = {"request_id":rid,"task":"sadocupyakan-v2"}
     api("start", start)
@@ -54,6 +84,13 @@ def verify(url, runs):
     print("Web stop during motion: no further samples; repeated start ID stays stopped", flush=True)
 
     rid = str(uuid4())
+    api("home", {"request_id":rid, "task":"sadocupyakan-v2"})
+    home = wait(rid, lambda run: run["state"] == "complete", 45)
+    assert len(home["results"]) == 1 and home["results"][0]["phase"] == "manual"
+    assert home["io"]["segments"] == 1 and not home["io"]["robot_commands_sent"]
+    print("Web home: Executor completed a single simulated home segment", flush=True)
+
+    rid = str(uuid4())
     api("start", {"request_id":rid,"task":"sadocupyakan-v2"})
     run = wait(rid, lambda run: run["state"] == "complete", 150)
     check_replay(run, runs / rid)
@@ -67,6 +104,21 @@ def check_replay(run, directory):
     for index, service in enumerate(expected, 1):
         request = json.loads((directory / f"step-{index}" / "request.json").read_text())
         assert request["service"] == service, (index, request)
+    inputs = lambda step: json.loads((directory / f"step-{step}/request.json").read_text())["inputs"]
+    for index, key, consumer in ((0,"initial",2), (2,"verified",4), (4,"verified",6), (9,"handover",11)):
+        scene = results[index]["outputs"][key]
+        assert scene == inputs(consumer)[key]
+        assert scene["coordinate_frame"] and scene["frame"]["monotonic_ns"] == results[index]["observed_ns"]
+        assert len(scene["anchors"]["table"]) == 4 and scene["quality"]
+    assert inputs(10)["boundary_receipt"]["sent_ns"] == results[8]["sent_ns"]
+    trace = [json.loads(line) for line in (directory / "skill-calls.jsonl").read_text().splitlines()]
+    calls = {e["id"]:e for e in trace if e["event"] == "call"}
+    assert {e["id"] for e in trace if e["event"] == "return"} == calls.keys()
+    assert all(e["event"] != "error" for e in trace)
+    assert all(e["parent"] is None or e["parent"] in calls for e in calls.values())
+    assert sum(e["skill"] == "play-motion" for e in calls.values()) == 9
+    observations = [e for e in calls.values() if e["skill"] == "observe-recorded-wrist"]
+    assert len(observations) == 2 and all(calls[e["parent"]]["skill"] == "correct-cup-wrist-dp" for e in observations)
     plan = results[1]
     assert plan["frames"] == 540 and plan["array_sha256"] == GOLDEN, plan
     assert results[9]["observed_ns"] > results[8]["sent_ns"]
@@ -96,4 +148,4 @@ def check_replay(run, directory):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1], Path(sys.argv[2]))
+    verify(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])

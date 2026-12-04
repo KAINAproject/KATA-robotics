@@ -9,7 +9,7 @@ from policies.reference_replay.cupmovev3_umi_contract import CAMERAS, service_id
 from policies.reference_replay.pick_place_phases import FINGER_JOINTS, Phase
 from policies.reference_replay.pinocchio_ik import TablePinocchioIK
 from policies.reference_replay.visual_servo_dp import VisualServoClient, play_pick
-from kata.modules import MODE, call, profile_path, read, step_dir, watching, write
+from kata.modules import MODE, profile_path, read, step_dir, watching, write
 from kata.motion_client import RemoteMotion, abort_motion
 from .artifacts import boundary_result, load_approach, save_arrays
 
@@ -19,14 +19,14 @@ class GraspObservations(VisualServoClient):
         settings = config["refinement"]
         if Path(settings["checkpoint"]).name != bundle.name:
             raise ValueError("Wrist skill profile differs from the loaded checkpoint")
-        self.job = job
+        self.job, self.bundle = job, bundle
         self.expected = service_identity(read(bundle / "refinement.json"))
         self.timeout = settings["timeout_seconds"]
         self.predict = infer
         self.observations = self
 
     def history(self, after_ns, stop, *, timeout):
-        message = call("perception", "history", dict(self.job, after_ns=after_ns, timeout=timeout), timeout=timeout + 5)
+        message = self.job.ask("observe-wrist-history", after_ns=after_ns, timeout=timeout)
         identity = {key: message[key] for key in ("detector_sha256", "camera_sha256")}
         samples = []
         for row in message["history"]:
@@ -51,7 +51,7 @@ class GraspObservations(VisualServoClient):
         return action, response, poses[-1]
 
     def recorded_prediction(self, side):
-        case = call("perception", "recorded-wrist", self.job)
+        case = self.job.ask("observe-recorded-wrist", side=side, bundle=self.bundle.name)
         response = self.predict(case["observation"], {"side": side}, timeout=self.timeout)
         action, _ = self.result(side, response)
         if action is None:
@@ -69,7 +69,7 @@ def correct_grasp(job, config, client, stop):
     pick = Phase(**handoff["pick"])
     motion = RemoteMotion.for_skill(job, stop)
     # A correction that converges immediately can retain the last approach command.
-    motion.last_receipt = read(step_dir(job, "approach") / "boundary.json")
+    motion.last_receipt = job["inputs"]["approach_receipt"]
     motion.last_command = np.array(motion.last_receipt["command"])
     commands, times = data["commands"], data["times"]
     if motion.last_receipt["frame"] != pick.handoff or not np.array_equal(commands[pick.handoff], motion.last_command):
@@ -106,12 +106,15 @@ class WristDP:
         return self.policy.health()
 
     def handle(self, route, job):
+        if route == "identity":
+            return dict(self.health(), bundle=self.bundle.name)
         if route == "infer":
-            return self.policy.infer(job["observation"], job.get("context", {}))
+            args = job["args"]
+            return self.policy.infer(args["observation"], args.get("context", {}))
         if route == "reset":
             self.policy.reset()
             return {"status": "reset"}
-        if route != "skill" or job["operation"] != "correct-grasp":
+        if route != "correct-grasp":
             raise ValueError("Unknown wrist DP operation")
         with watching(job, on_failure=lambda: abort_motion(job)) as stop:
             config = read(profile_path(job))

@@ -5,6 +5,17 @@ import json
 from urllib.parse import urlsplit
 
 
+def raise_detail(detail, service=None):
+    code, message = detail.get("code"), detail["message"]
+    if code == "target_not_detected":
+        raise TargetNotDetected(detail["source"], detail["attempts"])
+    if code == "observation_unavailable":
+        raise ObservationUnavailable(message)
+    if code == "stopped":
+        raise InterruptedError(message)
+    raise RuntimeError(f"{service}: {message}" if service else message)
+
+
 def request_json(method, url, payload=None, timeout=5):
     endpoint = urlsplit(url)
     if endpoint.scheme != "http" or not endpoint.hostname:
@@ -24,14 +35,7 @@ def request_json(method, url, payload=None, timeout=5):
             except (ValueError, AttributeError):
                 detail = None
             if isinstance(detail, dict):
-                code = detail.get("code")
-                if code == "target_not_detected":
-                    raise TargetNotDetected(detail["source"], detail["attempts"])
-                if code == "observation_unavailable":
-                    raise ObservationUnavailable(detail["message"])
-                if code == "stopped":
-                    raise InterruptedError(detail["message"])
-                raise RuntimeError(f"{endpoint.hostname}: {detail.get('message', code)}")
+                raise_detail(detail, endpoint.hostname)
             raise RuntimeError(f"{method} {url} returned HTTP {response.status}: {data.decode(errors='replace')}")
     except InterruptedError:
         raise

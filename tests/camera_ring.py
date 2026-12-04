@@ -54,34 +54,23 @@ def publish_table():
         gemini.close(unlink=True)
 
 
-def check_live_acquisition():
-    import fcntl
-    from pathlib import Path
-    from uuid import uuid4
-    from kata.detection import TargetNotDetected
-    from kata.perception import Perception
+def serve_test_perception():
+    from unittest.mock import patch
+    from kata import perception
+    from kata.modules import serve
 
-    rid = str(uuid4())
-    root = Path("/runs") / rid
-    root.mkdir()
-    from shutil import copytree
-    copytree("/kata/library/profiles", root / "profiles")
-    job = dict(run_id=rid, step=1, mode="live", profile="sadocupyakan-v2",
-              operation="observe", args={"region":"right"}, inputs={})
-    with (root / "owner.lock").open("a") as owner:
-        fcntl.flock(owner, fcntl.LOCK_EX)
-        try:
-            Perception().handle("skill", job)
-        except TargetNotDetected as error:
-            assert (error.source, error.attempts) == ("D435", 3)
-        else:
-            raise AssertionError("Accepted an empty tabletop")
-        assert not (root / "io-session").exists()
-    print("D435: 3 distinct synthetic empty-table frames, target_not_detected before I/O")
+    class SyntheticTable(perception.Perception):
+        def scene(self, job, stop):
+            if job["profile"] == "test-empty-table":
+                with patch.object(perception, "MODE", "live"):
+                    return super().scene(job, stop)
+            return super().scene(job, stop)
+
+    serve(SyntheticTable())
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "publish":
         publish_table()
     else:
-        check_live_acquisition()
+        serve_test_perception()

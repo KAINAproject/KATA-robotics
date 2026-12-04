@@ -24,7 +24,7 @@ make dry-run
 
 ## モジュールと通信
 
-`trajectory` は軌道スキルの分類で、配下の各サービスが独立したDockerコンテナとして動く。スキルIDの呼出先に対応する階層を枠で示す。実線は通常の呼び出し、点線は実機モードで追加される接続。
+Executor がタスクの順番と各スキルの入出力を管理する。KATA の枠内で、名前が付いた各サービスはそれぞれ独立した Docker コンテナ。`trajectory` の枠は2種類の軌道スキルの所属を示す。
 
 ```mermaid
 flowchart TB
@@ -32,13 +32,13 @@ flowchart TB
     pc["外部制御PC"]
     subgraph kata["Jetson / KATA"]
         web["web<br/>操作画面"]
-        executor["executor<br/>タスク定義の順にスキルを実行"]
-        perception["perception<br/>物体認識・時刻同期"]
+        executor["executor<br/>タスク実行・スキル呼び出し"]
+        perception["perception<br/>物体認識・観測の時刻同期"]
         subgraph trajectory["trajectory / 軌道スキル"]
-            ik["reference-ik<br/>Pinocchio IK・参照軌道の再生"]
+            ik["reference-ik<br/>Pinocchio IK・参照軌道再生"]
             dp["wrist-dp<br/>カップ把持位置の補正"]
         end
-        io["robot-io<br/>50 Hzの補間・送信"]
+        io["robot-io<br/>50 Hz の補間・送信"]
         subgraph cameras["カメラ取得 / 実機モード"]
             d435["d435"]
             gemini["gemini"]
@@ -46,32 +46,32 @@ flowchart TB
             wr["wrist-right"]
         end
     end
-    phone -->|HTTP| web
-    web -->|開始・停止・状態| executor
-    executor -->|観測・再観測| perception
-    executor -->|計画・接近・搬送・ホーム| ik
-    executor -->|左右の把持補正| dp
-    executor -->|停止・終了| io
-    dp -->|画像履歴・マスクを要求| perception
-    ik -->|参照軌道の区間| io
-    dp -->|把持補正の区間| io
-    cameras -.->|共有メモリ| perception
-    perception -.->|関節実測履歴を要求| io
-    io -.->|Zenoh / UDP・指令送信と実測受信| pc
+    phone <-->|Web 操作・表示| web
+    web <-->|開始・停止・初期姿勢・状態| executor
+    executor -->|アンカー観測・手首画像の認識| perception
+    perception -.->|アンカー姿勢・座標系・観測時刻・同期マスク| executor
+    executor -->|観測結果を渡して計画・接近・搬送| ik
+    ik -.->|関節軌道の参照・再生する区間| executor
+    executor -->|接近終了姿勢と同期観測を渡して把持補正| dp
+    dp -.->|補正区間・教示軌道への復帰点| executor
+    executor -->|区間の再生・実測取得・停止| io
+    io -.->|関節実測・送信済みの姿勢と時刻| executor
+    cameras -->|共有メモリの画像| perception
+    io <-->|Zenoh / 指令・関節実測| pc
 ```
 
-観測済みアンカー、接近終了時の姿勢、補正後の軌道は実行ID・ステップ番号付きで `/runs` に保存する。両方の軌道スキルが同じ送信セッションを使い、切り替え中の保持は `robot-io` が担当する。
+実線はスキルの呼び出しと外部接続、点線は Executor が受け取る結果。各スキル用 Docker ネットワークに Executor が参加し、Web・Perception・Reference IK・Wrist-DP・Robot I/O の接続先を分けている。
 
-| サービス | 実装と通信 |
+| サービス | 役割 |
 |---|---|
-| `web` | スマホ画面と開始・停止・初期姿勢・状態取得の4つのHTTP経路。外部へ公開するのはこのWebポートだけ。 |
-| `executor` | タスクJSONを展開し、スキルを順に呼んで結果と実行状態を記録する。コンテナはPython標準ライブラリで動く。 |
-| `perception` | D435の机・カップの位置推定、左右手首・Geminiのカップと手のマスク生成、画像と関節実測の時刻合わせを担当する。ライブではカメラ用メモリを読む。 |
-| `trajectory/reference-ik` | アンカーから参照軌道を変換し、Pinocchio IKで38関節の軌道を作る。初期姿勢、把持前の接近、補正後の搬送・設置、やかんの教示区間を再生する。 |
-| `trajectory/wrist-dp` | カップ把持用。接近終了時の姿勢を受け取り、同期マスク・手先実測姿勢からGPUで局所補正を推論する。実機では5 Hzで補正のIKを解いてI/Oに送り、把持から教示軌道へ戻るための関節列を保存する。 |
-| `robot-io` | 実機モードで唯一制御PC向けのネットワークに参加する。ROS 2 CDRで `joint_states` を読み、既存のPC入力 `kaina/policyhub/command` へ直接送信する。録画モードでは同じ送信ループをコンテナ内の模擬関節に接続する。 |
+| `web` | スマホの操作を Executor に送り、実行状態を表示する。 |
+| `executor` | タスクをスキルに展開し、結果を次の入力に渡す。実行中のスキルが観測や区間再生を必要とすると、定義の `uses` から呼出先を決定し、その結果を待機中のスキルに返す。Python 標準ライブラリで動く。 |
+| `perception` | D435 から机・カップの姿勢を推定する。左右手首・Gemini のカップと手をマスク化し、Executor から受け取った関節実測と時刻を合わせる。 |
+| `trajectory/reference-ik` | Executor から受け取ったアンカーで参照軌道を変換し、Pinocchio で38関節の軌道を生成する。ホーム・接近・搬送・やかんの各区間を Executor に返す。 |
+| `trajectory/wrist-dp` | 接近終了時の姿勢と同期観測から、左右それぞれの把持位置を GPU で補正する。実機では5 Hzで補正と局所IKを解き、Executor に次の区間を返す。 |
+| `robot-io` | Executor が指定した区間をローカルの50 Hzで補間・送信し、最後に送った関節姿勢と時刻を返す。実機では Zenoh で `joint_states` を受信し、制御PCの既存入力 `kaina/policyhub/command` へ送信する。録画モードは同じ周期で模擬関節を更新する。 |
 
-50 Hzの補間・送信は `robot-io` の専用スレッドで動く。推論やスキル切替の間は直前の指令を保持する。スマホの停止操作は実行IDを指定してI/Oへ直接伝わる。実行器の終了は実行ごとのファイルロックでも検出し、遅れて届いた区間による再開を防ぐ。
+スキルの切替中や次の補正の計算中は Robot I/O が直前の指令を保持する。スマホで停止すると、Executor が実行IDを指定して `stop-motion` を呼ぶ。実行器が終了した場合は実行ごとのファイルロックで検知する。
 
 ## AnchorReplayの実行順
 
@@ -90,9 +90,11 @@ D435と手首DPは異なる新しい観測で3回連続してカップを検出�
 
 ## タスクとスキルの追加
 
-`library/skills.json` はスキルごとのサービスと操作を定義する。タスクJSONの各ステップは `skill`、`profile`、必要に応じて腕や区間などの `args` を持つ。`service` の階層名を実際のDockerサービスへ解決する。従来の `anchor-replay-v1` と、腕を指定する `replay-anchored` も、個別のスキル呼び出しに展開する。実行に使ったプロファイルは実行ごとに保存する。
+`library/skills.json` はスキルごとのサービス、操作、実行中に利用できるスキル（`uses`）を定義する。タスクJSONの各ステップは `skill`、`profile`、必要に応じて腕や区間などの `args` を持つ。`service` の階層名を実際のDockerサービスへ解決する。従来の `anchor-replay-v1` と、腕を指定する `replay-anchored` も、個別のスキル呼び出しに展開する。実行に使ったプロファイルは実行ごとに保存する。
 
-実行状態は `runs/<実行ID>/state.json`。各ステップは小さな成果物参照を渡し、観測は `step-N/scene.json`、軌道は計画ステップの `plan/trajectory.npz`、フレーム境界の指令・送信時刻は `boundary.json` に記録する。接近スキルと補正スキル間では `handoff.json`・`approach.npz`、補正スキルと搬送スキル間では `correction.json`・`correction.npz` を渡す。各受け手が腕、発行元ステップ、データのSHA-256を照合する。I/Oの全指令と実測値は `robot-io.jsonl`、送信件数と終了理由は `robot-io.json` に保存する。
+`runs/<実行ID>/state.json` の `results` に各ステップの戻り値が残る。最初の机・カップの4×4姿勢行列は `results[0].outputs.initial.anchors`、受け渡し位置の再観測は `results[9].outputs.handover`。各ステップの `request.json` で、次の呼出先が受け取った値を確認できる。例えばステップ10は、ステップ9でフレーム328を実際に送った時刻を受け取り、それより後のカップ姿勢を返す。ステップ11はその姿勢を左手の接近に使う。
+
+Executor の全スキル呼び出し・戻り値の要約・エラーは `skill-calls.jsonl` に残る。`id` と `parent` で、把持補正から観測や区間再生までを追跡できる。観測と送信境界の記録は各ステップの `scene.json` と `boundary.json`。大きな軌道配列は `plan/trajectory.npz`、`approach.npz`、`correction.npz` に置き、Executor が参照を引き渡す。受け手が腕・ステップ・SHA-256を照合する。I/Oの全指令と実測値は `robot-io.jsonl`、送信件数と終了理由は `robot-io.json` に保存する。
 
 ## 再構築と検証
 

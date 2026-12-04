@@ -16,18 +16,20 @@ from tools.pointcloud_reference_baseline import sha
 from tools.reference_ee_kinematics import MODEL_SOURCE, V4_URDF
 
 from kata.commands import home_speed
-from kata.modules import MODE, call, profile_path, read, serve, step_dir, watching, write
+from kata.modules import MODE, profile_path, read, serve, step_dir, watching, write
 from kata.motion_client import RemoteMotion
 from .artifacts import boundary_result, load_approach, read_arrays, save_arrays
 
 
-def scene(job, key):
-    record = read(step_dir(job, key) / "scene.json")
+def scene(job, key, coordinate_frame):
+    record = job["inputs"][key]
+    if record["coordinate_frame"] != coordinate_frame:
+        raise ValueError("Observation and trajectory coordinate frames differ")
     return record, {k:np.array(v) for k,v in record["anchors"].items()}
 
 
 def prepare(job, config, reference):
-    record, anchors = scene(job, "initial")
+    record, anchors = scene(job, "initial", config["ee_frame"])
     output = step_dir(job) / "plan"
     source = {"kind":"live" if MODE == "live" else "bundled_smoke"}
     report = plan(config, reference, record["frame"], output, source, detection=(anchors, record["quality"]))
@@ -61,11 +63,11 @@ def home(job, config, reference, stop):
         target = commands[0]
         if phase == "start" and not 0 <= (time.time_ns() - int(report["planned_at_ns"])) / 1e9 <= settings["max_plan_age_seconds"]:
             raise ValueError("初期計画の有効時間を超えました")
-    opened = call("robot-io", "open", dict(job, seed=target.tolist()), timeout=settings["connect_timeout_seconds"] + 5)
-    motion = RemoteMotion(job, opened["token"], stop)
+    opened = job.ask("open-motion", seed=target.tolist())
+    motion = RemoteMotion(job, stop)
     current = motion.feedback()
     if phase == "return":
-        current = np.array(read(step_dir(job, "last_motion") / "boundary.json")["command"])
+        current = np.array(job["inputs"]["last_motion_receipt"]["command"])
     distance = float(np.max(np.abs(target-current)))
     speed = home_speed(settings)
     duration = settings["home_min_seconds"]
@@ -96,7 +98,7 @@ def home(job, config, reference, stop):
                 raise RuntimeError("初期姿勢に収束しませんでした")
             stop.wait(period)
     write(step_dir(job) / "io.json", opened)
-    return dict(phase=phase, joints=len(target), outputs={"io":job["step"]})
+    return dict(phase=phase, joints=len(target), outputs={"io":opened})
 
 
 def approach(job, config, reference, stop):
@@ -108,8 +110,8 @@ def approach(job, config, reference, stop):
     begin, end = (0, report["kettle_reference_frames"][0] - 1) if side == "right" else (refresh, len(commands) - 1)
     solver = TablePinocchioIK(np.eye(4), config["ik"])
     if side == "left":
-        observed, anchors = scene(job, "handover")
-        prior = read(step_dir(job, "boundary") / "boundary.json")
+        observed, anchors = scene(job, "handover", config["ee_frame"])
+        prior = job["inputs"]["boundary_receipt"]
         if prior["frame"] != refresh or observed["frame"]["monotonic_ns"] <= prior["sent_ns"]:
             raise ValueError("Handover observation predates the boundary command")
         current = {key: np.array(value["current"]) for key, value in report["anchors"].items()}
@@ -172,7 +174,7 @@ def carry(job, config, stop):
         rows = slice(commit, pick["hold_until"])
         commands[rows, FINGER_JOINTS] = (1 - weight) * fingers + weight * commands[rows, FINGER_JOINTS]
         times = timing(config, commands)
-    receipt = read(dest / "boundary.json")
+    receipt = job["inputs"]["correction_receipt"]
     if receipt["frame"] != commit or not np.array_equal(commands[commit], receipt["command"]):
         raise ValueError("Carry trajectory does not start at the last wrist command")
     motion = RemoteMotion.for_skill(job, stop)
@@ -194,11 +196,8 @@ def replay_reference(job, config, stop):
 class ReferenceIK:
     name = "trajectory/reference-ik"
 
-    def handle(self, route, job):
-        if route != "skill":
-            raise ValueError("Unknown reference IK route")
+    def handle(self, operation, job):
         with watching(job) as stop:
-            operation = job["operation"]
             config = load_config(profile_path(job))
             if operation == "plan":
                 result = prepare(job, config, load_reference(config))

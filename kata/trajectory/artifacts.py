@@ -38,6 +38,7 @@ def load_approach(job):
 
 def boundary_result(job, motion, start, end, output):
     receipt = motion.last_receipt
-    write(step_dir(job) / "boundary.json",
-          dict(frame=end, sent_ns=receipt["sent_ns"], command=receipt["command"]))
-    return dict(first_frame=start, last_frame=end, sent_ns=receipt["sent_ns"], outputs={output: job["step"]})
+    boundary = dict(frame=end, sent_ns=receipt["sent_ns"], command=receipt["command"])
+    write(step_dir(job) / "boundary.json", boundary)
+    return dict(first_frame=start, last_frame=end, sent_ns=receipt["sent_ns"],
+                outputs={output: job["step"], output + "_receipt": boundary})

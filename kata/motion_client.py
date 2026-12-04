@@ -1,22 +1,24 @@
-"""Client for the local 50 Hz robot I/O service."""
+"""Yield planned segments to Executor and resume at the actual I/O receipt."""
 import time
 from uuid import uuid4
 
 import numpy as np
 
-from .modules import call, read, run_dir, step_dir
-
 
 class RemoteMotion:
-    def __init__(self, job, token, stop):
-        self.job = dict(job, token=token)
+    def __init__(self, job, stop):
+        self.job = job
         self.stop = stop
         self.fingers = None
         self.last_command = None
         self.last_receipt = None
 
     def feedback(self):
-        return np.array(call("robot-io", "feedback", dict(self.job, history=False))["joints"])
+        return self.feedback_sample()[0]
+
+    def feedback_sample(self):
+        sample = self.job.ask("read-joints", history=False)
+        return np.array(sample["joints"]), sample["stamp"]
 
     def check(self):
         if self.stop.failure:
@@ -49,31 +51,30 @@ class RemoteMotion:
         if settle > 0:
             relative = np.r_[relative, relative[-1] + settle]
             commands = np.vstack([commands, commands[-1]])
-        key = str(uuid4())
-        query = dict(self.job, segment_id=key)
-        call("robot-io", "segment", dict(query, commands=commands.tolist(), times=relative.tolist(), label=label))
-        while True:
-            self.check()
-            state = call("robot-io", "state", dict(query, wait=.015 if until else .2))
-            reached = until is not None and until()
-            if reached and not state["done"]:
-                state = call("robot-io", "cut", query)
-            if state["done"]:
-                self.last_receipt = state
-                self.last_command = np.array(state["command"])
-                if reached:
-                    return first + state["elapsed"], self.last_command.copy()
-                return None
+        query = dict(segment_id=str(uuid4()))
+        segment = dict(query, commands=commands.tolist(), times=relative.tolist(), label=label)
+        reached = False
+        if until is None:
+            state = self.job.ask("play-motion", **segment)
+        else:
+            state = self.job.ask("begin-motion", **segment)
+            while not state["done"]:
+                self.check()
+                state = self.job.ask("read-motion", **query, wait=.015)
+                reached = until()
+                if reached and not state["done"]:
+                    state = self.job.ask("cut-motion", **query)
+        self.last_receipt = state
+        self.last_command = np.array(state["command"])
+        if reached:
+            return first + state["elapsed"], self.last_command.copy()
 
     @classmethod
     def for_skill(cls, job, stop):
-        token = read(step_dir(job, "io") / "io.json")["token"]
-        return cls(job, token, stop)
+        if not job["inputs"]["io"]["ready"]:
+            raise ValueError("Motion session has not been opened")
+        return cls(job, stop)
 
 
 def abort_motion(job):
-    (run_dir(job) / "cancelled").touch()
-    try:
-        call("robot-io", "cancel", job, timeout=1)
-    except RuntimeError:
-        pass
+    job.ask("stop-motion")

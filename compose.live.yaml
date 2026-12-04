@@ -57,7 +57,7 @@ services:
     environment: {KATA_MODE: live}
     networks:
       controller: {gw_priority: 1}
-      modules: {}
+      motion: {}
   perception:
     volumes:
       - camera-frames:/dev/shm

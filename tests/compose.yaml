@@ -1,6 +1,16 @@
 services:
-  perception:
+  executor:
     volumes:
+      - ${KATA_TEST_LIBRARY:?set the test library}:/kata/library:ro
+  wrist-dp:
+    entrypoint: ["python", "/tests/distributed_observation.py", "--bundle", "/reference/umi_palm_only_20261202"]
+    command: ["--port", "8081"]
+    volumes:
+      - ./tests:/tests:ro
+  perception:
+    entrypoint: ["python", "/tests/camera_ring.py", "serve"]
+    volumes:
+      - ./tests:/tests:ro
       - test-frames:/dev/shm
 volumes:
   test-frames:

@@ -16,7 +16,12 @@
   "reference-home-v1": {
     "name": "参照の初期姿勢",
     "service": "trajectory/reference-ik",
-    "operation": "home"
+    "operation": "home",
+    "uses": [
+      "open-motion",
+      "read-joints",
+      "play-motion"
+    ]
   },
   "verify-anchor": {
     "name": "初期姿勢でアンカーを再確認",
@@ -34,21 +39,100 @@
   "replay-reference": {
     "name": "やかんの参照軌道を再生",
     "service": "trajectory/reference-ik",
-    "operation": "reference"
+    "operation": "reference",
+    "uses": [
+      "play-motion"
+    ]
   },
   "approach-cup-ik": {
     "name": "参照IKでカップへ接近",
     "service": "trajectory/reference-ik",
-    "operation": "approach"
+    "operation": "approach",
+    "uses": [
+      "play-motion",
+      "begin-motion",
+      "read-motion",
+      "cut-motion",
+      "read-joints"
+    ]
   },
   "correct-cup-wrist-dp": {
     "name": "手首DPでカップの把持位置を補正",
     "service": "trajectory/wrist-dp",
-    "operation": "correct-grasp"
+    "operation": "correct-grasp",
+    "uses": [
+      "observe-recorded-wrist",
+      "observe-wrist-history",
+      "read-joints",
+      "play-motion",
+      "stop-motion"
+    ]
   },
   "carry-cup-ik": {
     "name": "参照軌道でカップを搬送・設置",
     "service": "trajectory/reference-ik",
-    "operation": "carry"
+    "operation": "carry",
+    "uses": [
+      "play-motion"
+    ]
+  },
+  "open-motion": {
+    "service": "robot-io",
+    "operation": "open"
+  },
+  "read-joints": {
+    "service": "robot-io",
+    "operation": "feedback"
+  },
+  "play-motion": {
+    "service": "robot-io",
+    "operation": "play"
+  },
+  "begin-motion": {
+    "service": "robot-io",
+    "operation": "segment"
+  },
+  "read-motion": {
+    "service": "robot-io",
+    "operation": "state"
+  },
+  "cut-motion": {
+    "service": "robot-io",
+    "operation": "cut"
+  },
+  "stop-motion": {
+    "service": "robot-io",
+    "operation": "cancel"
+  },
+  "finish-motion": {
+    "service": "robot-io",
+    "operation": "finish"
+  },
+  "observe-wrist-history": {
+    "service": "perception",
+    "operation": "history",
+    "uses": [
+      "read-joints"
+    ]
+  },
+  "observe-recorded-wrist": {
+    "service": "perception",
+    "operation": "recorded-wrist"
+  },
+  "mask-wrist-images": {
+    "service": "perception",
+    "operation": "masks"
+  },
+  "predict-wrist": {
+    "service": "trajectory/wrist-dp",
+    "operation": "infer"
+  },
+  "describe-wrist": {
+    "service": "trajectory/wrist-dp",
+    "operation": "identity"
+  },
+  "reset-wrist": {
+    "service": "trajectory/wrist-dp",
+    "operation": "reset"
   }
 }

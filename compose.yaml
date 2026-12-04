@@ -4,7 +4,6 @@ x-module: &module
   init: true
   user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
   environment: {KATA_MODE: recorded}
-  networks: [modules]
   healthcheck: &health
     test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
     interval: 5s
@@ -14,6 +13,7 @@ x-module: &module
 services:
   perception:
     <<: *module
+    networks: [vision]
     image: kata-perception:v2
     build: {context: ., dockerfile: docker/perception.Dockerfile}
     runtime: nvidia
@@ -23,11 +23,10 @@ services:
       - ${KATA_RUNS_DIR:-./runs}:/runs
   wrist-dp:
     <<: *module
+    networks: [wrist]
     image: kata-wrist-dp:v3
     build: {context: ., dockerfile: docker/wrist.Dockerfile}
     runtime: nvidia
-    depends_on:
-      perception: {condition: service_healthy}
     volumes:
       - ./assets/reference:/reference:ro
       - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
@@ -38,28 +37,31 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
   robot-io:
     <<: *module
+    networks: [motion]
     image: kata-robot-io:v2
     build: {context: ., dockerfile: docker/robot-io.Dockerfile}
     volumes:
       - ${KATA_RUNS_DIR:-./runs}:/runs
   reference-ik:
     <<: *module
+    networks: [reference]
     image: kata-reference-ik:v1
     build: {context: ., dockerfile: docker/reference-ik.Dockerfile}
     volumes:
       - ./assets/reference:/app/deployments/anchorreplay_sadocupyakan_v2:ro
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs
-    depends_on:
-      robot-io: {condition: service_healthy}
   executor:
     <<: *module
+    networks: [operator, vision, reference, wrist, motion]
     image: kata-executor:v3
     build: {context: ., dockerfile: docker/executor.Dockerfile}
     volumes:
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs
     depends_on:
+      robot-io: {condition: service_healthy}
+      perception: {condition: service_healthy}
       reference-ik: {condition: service_healthy}
       wrist-dp: {condition: service_healthy}
     healthcheck:
@@ -72,9 +74,13 @@ services:
     pull_policy: never
     init: true
     ports: ["${KATA_WEB_IP:-127.0.0.1}:${KATA_WEB_PORT:-18991}:8080"]
-    networks: [phone, modules]
+    networks: [phone, operator]
     depends_on:
       executor: {condition: service_healthy}
 networks:
-  modules: {internal: true}
+  operator: {internal: true}
+  vision: {internal: true}
+  reference: {internal: true}
+  wrist: {internal: true}
+  motion: {internal: true}
   phone: {}

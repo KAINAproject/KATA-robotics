@@ -144,13 +144,14 @@ class TaskRunner:
                 with self.lock:
                     self.current.update(step=i + 1, skill=step["skill"])
                     self._save()
-                skill = dict(self.catalog.skills[step["skill"]], args=step.get("args", {}), inputs=inputs.copy())
+                skill = dict(self.catalog.skills[step["skill"]], id=step["skill"], args=step.get("args", {}), inputs=inputs.copy())
                 result = self.run_step(skill,
                                        self.catalog.profiles[step["profile"]], self.mode,
                                        dest / f"step-{i + 1}", self.stop, self._progress)
                 with self.lock:
                     self.current["results"].append(result)
                     inputs.update(result.get("outputs", {}))
+                    self._save()
         except InterruptedError:
             terminal, message = "stopped", "停止しました"
         except Exception as exc:

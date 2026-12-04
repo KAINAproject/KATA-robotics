@@ -18,7 +18,7 @@ from .scene import capture_cup
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
 from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
 from .detection import ObservationUnavailable
-from .modules import MODE, call, profile_path, read, serve, step_dir, watching, write
+from .modules import MODE, profile_path, read, serve, step_dir, watching, write
 from .observations import UmiObservationReader
 
 ASSETS = Path("/reference")
@@ -76,8 +76,8 @@ class Perception:
                 self.reader = UmiObservationReader(read(profile_path(job))["cameras"])
                 self.reader_run = job["run_id"]
             def joints():
-                return call("robot-io", "feedback", job)["history"]
-            pair = self.reader.history(job["after_ns"], stop, timeout=job["timeout"], fetch_joints=joints)
+                return job.ask("read-joints", history=True)["history"]
+            pair = self.reader.history(job["args"]["after_ns"], stop, timeout=job["args"]["timeout"], fetch_joints=joints)
             if pair is None:
                 raise ObservationUnavailable("手首・Gemini画像と関節実測値を同期できませんでした")
             rows = []
@@ -98,10 +98,12 @@ class Perception:
         handover = region == "handover"
         previous = None
         if handover or op == "verify":
-            previous = read(step_dir(job, "initial") / "scene.json")
+            previous = job["inputs"]["initial"]
+            if previous["coordinate_frame"] != config["ee_frame"]:
+                raise ValueError("Observations use different coordinate frames")
         after = time.monotonic_ns()
         if handover:
-            after = read(step_dir(job, "boundary") / "boundary.json")["sent_ns"]
+            after = job["inputs"]["boundary_receipt"]["sent_ns"]
         if MODE == "recorded":
             ref = read(ASSETS / Path(config["reference"]["bundle"]).name)
             anchors = {k:np.array(v) for k,v in ref["anchors"].items()}
@@ -131,27 +133,34 @@ class Perception:
                     raise ValueError(f"計画後にアンカーが移動しました（{key}）")
         dest = step_dir(job)
         dest.mkdir(exist_ok=True)
-        write(dest / "scene.json", dict(frame=frame, coordinate_frame=config["ee_frame"], quality=quality,
-                                         anchors={k:v.tolist() for k,v in anchors.items()}))
+        scene = dict(frame=frame, coordinate_frame=config["ee_frame"], quality=quality,
+                     anchors={k:v.tolist() for k,v in anchors.items()})
+        write(dest / "scene.json", scene)
         key = "handover" if handover else ("verified" if op == "verify" else "initial")
-        return dict(service=self.name, region=region, observed_ns=frame["monotonic_ns"], outputs={key:job["step"]})
+        return dict(service=self.name, region=region, observed_ns=frame["monotonic_ns"], outputs={key:scene})
+
+    def recorded_wrist(self, args):
+        name = args["bundle"]
+        if not name or Path(name).name != name or name in {".", ".."}:
+            raise ValueError("Invalid wrist bundle")
+        bundle = ASSETS / name
+        case, = [c for c in read(bundle / "recorded_check.json") if c["context"]["side"] == args["side"]]
+        with ZipFile(bundle / "recorded_rgb.zip") as images:
+            for row in case["observation"]["history"]:
+                for camera in row["cameras"].values():
+                    camera["jpeg_b64"] = base64.b64encode(images.read(camera.pop("asset"))).decode()
+        return dict(observation=self.mask_observation(case["observation"]), expected=case["expected_action"])
 
     def handle(self, route, job):
         if route == "masks":
-            return self.mask_observation(job)
+            return self.mask_observation(job["args"]["observation"])
+        if route == "recorded-wrist":
+            return self.recorded_wrist(job["args"])
         with watching(job) as stop:
-            if route == "skill":
+            if route in {"observe", "verify"}:
                 return self.scene(job, stop)
             if route == "history":
                 return self.history(job, stop)
-            if route == "recorded-wrist" and MODE == "recorded":
-                bundle = ASSETS / Path(read(profile_path(job))["refinement"]["checkpoint"]).name
-                case, = [c for c in read(bundle / "recorded_check.json") if c["context"]["side"] == job["args"]["side"]]
-                with ZipFile(bundle / "recorded_rgb.zip") as images:
-                    for row in case["observation"]["history"]:
-                        for camera in row["cameras"].values():
-                            camera["jpeg_b64"] = base64.b64encode(images.read(camera.pop("asset"))).decode()
-                return dict(observation=self.mask_observation(case["observation"]), expected=case["expected_action"])
         raise ValueError("Unknown perception route")
 
 

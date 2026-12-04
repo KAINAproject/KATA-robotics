@@ -15,6 +15,12 @@ cleanup() {
   rm -rf -- "$KATA_RUNS_DIR"
 }
 trap cleanup EXIT
+export KATA_TEST_LIBRARY="$KATA_RUNS_DIR/library"
+cp -r library "$KATA_TEST_LIBRARY"
+for task in test-empty-table test-empty-wrist; do
+  cp "$KATA_TEST_LIBRARY/profiles/sadocupyakan-v2.json" "$KATA_TEST_LIBRARY/profiles/$task.json"
+  sed "s/sadocupyakan-v2/$task/g" library/tasks/sadocupyakan-v2.json > "$KATA_TEST_LIBRARY/tasks/$task.json"
+done
 "${stack[@]}" up -d --build --wait
 "${stack[@]}" run --rm --no-deps -v "$PWD/tests:/tests:ro" \
   -v "$PWD/kata:/kata/kata:ro" --entrypoint python reference-ik -m unittest discover -s /tests -v
@@ -23,8 +29,9 @@ docker run --rm --network none -e KATA_MODE=live -v "$PWD/library:/kata/library:
 docker run --rm -d --name "$project-camera" --network none -e PYTHONPATH=/app:/vendor -v "$PWD/vendor:/vendor:ro" \
   -v "$volume:/dev/shm" -v "$PWD/tests:/tests:ro" -v "$PWD/assets/reference:/fixtures:ro" \
   --entrypoint python kata-camera-d435:aa85055d1e4a /tests/camera_ring.py publish >/dev/null
-"${stack[@]}" run --rm --no-deps -e KATA_MODE=live -v "$PWD/tests:/tests:ro" -v "$volume:/dev/shm" \
-  --entrypoint python perception /tests/camera_ring.py check
-"${stack[@]}" run --rm --no-deps -v "$PWD/tests:/tests:ro" -v "$PWD/library:/kata/library:ro" --entrypoint python wrist-dp /tests/distributed_observation.py
 address=$("${stack[@]}" port web 8080)
+python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR" empty_table
+python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR" target_not_detected
+docker stop "$project-camera" >/dev/null
+python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR" observation_unavailable
 python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR"
