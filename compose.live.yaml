@@ -9,7 +9,7 @@ x-usb-camera: &usb-camera
   device_cgroup_rules: ["c 189:* rmw", "c 81:* rmw"]
 
 x-wrist-camera: &wrist-camera
-  image: kata-trajectory:v2
+  image: kata-reference-ik:v1
   pull_policy: never
   init: true
   network_mode: none
@@ -49,7 +49,9 @@ services:
     command: ["right"]
   executor:
     environment: {KATA_MODE: live}
-  trajectory:
+  wrist-dp:
+    environment: {KATA_MODE: live}
+  reference-ik:
     environment: {KATA_MODE: live}
   robot-io:
     environment: {KATA_MODE: live}

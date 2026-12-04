@@ -29,7 +29,21 @@
       "profile": "sadocupyakan-v2"
     },
     {
-      "skill": "replay-anchored",
+      "skill": "approach-cup-ik",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "right"
+      }
+    },
+    {
+      "skill": "correct-cup-wrist-dp",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "right"
+      }
+    },
+    {
+      "skill": "carry-cup-ik",
       "profile": "sadocupyakan-v2",
       "args": {
         "side": "right"
@@ -50,7 +64,21 @@
       }
     },
     {
-      "skill": "replay-anchored",
+      "skill": "approach-cup-ik",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "left"
+      }
+    },
+    {
+      "skill": "correct-cup-wrist-dp",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "left"
+      }
+    },
+    {
+      "skill": "carry-cup-ik",
       "profile": "sadocupyakan-v2",
       "args": {
         "side": "left"

@@ -23,7 +23,7 @@ services:
       - ${KATA_RUNS_DIR:-./runs}:/runs
   wrist-dp:
     <<: *module
-    image: kata-wrist-dp:v2
+    image: kata-wrist-dp:v3
     build: {context: ., dockerfile: docker/wrist.Dockerfile}
     runtime: nvidia
     depends_on:
@@ -32,6 +32,7 @@ services:
       - ./assets/reference:/reference:ro
       - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
       - ./assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro
+      - ${KATA_RUNS_DIR:-./runs}:/runs
     healthcheck:
       <<: *health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
@@ -41,26 +42,26 @@ services:
     build: {context: ., dockerfile: docker/robot-io.Dockerfile}
     volumes:
       - ${KATA_RUNS_DIR:-./runs}:/runs
-  trajectory:
+  reference-ik:
     <<: *module
-    image: kata-trajectory:v2
-    build: {context: ., dockerfile: docker/trajectory.Dockerfile}
+    image: kata-reference-ik:v1
+    build: {context: ., dockerfile: docker/reference-ik.Dockerfile}
     volumes:
       - ./assets/reference:/app/deployments/anchorreplay_sadocupyakan_v2:ro
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs
     depends_on:
       robot-io: {condition: service_healthy}
-      wrist-dp: {condition: service_healthy}
   executor:
     <<: *module
-    image: kata-executor:v2
+    image: kata-executor:v3
     build: {context: ., dockerfile: docker/executor.Dockerfile}
     volumes:
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs
     depends_on:
-      trajectory: {condition: service_healthy}
+      reference-ik: {condition: service_healthy}
+      wrist-dp: {condition: service_healthy}
     healthcheck:
       <<: *health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=2).close()"]

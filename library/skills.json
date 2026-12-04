@@ -10,12 +10,12 @@
   },
   "plan-reference": {
     "name": "アンカーから軌道を生成",
-    "service": "trajectory",
+    "service": "trajectory/reference-ik",
     "operation": "plan"
   },
   "reference-home-v1": {
     "name": "参照の初期姿勢",
-    "service": "trajectory",
+    "service": "trajectory/reference-ik",
     "operation": "home"
   },
   "verify-anchor": {
@@ -25,12 +25,30 @@
   },
   "replay-anchored": {
     "name": "カップの把持・搬送・設置",
-    "service": "trajectory",
-    "operation": "anchored"
+    "steps": [
+      "approach-cup-ik",
+      "correct-cup-wrist-dp",
+      "carry-cup-ik"
+    ]
   },
   "replay-reference": {
     "name": "やかんの参照軌道を再生",
-    "service": "trajectory",
+    "service": "trajectory/reference-ik",
     "operation": "reference"
+  },
+  "approach-cup-ik": {
+    "name": "参照IKでカップへ接近",
+    "service": "trajectory/reference-ik",
+    "operation": "approach"
+  },
+  "correct-cup-wrist-dp": {
+    "name": "手首DPでカップの把持位置を補正",
+    "service": "trajectory/wrist-dp",
+    "operation": "correct-grasp"
+  },
+  "carry-cup-ik": {
+    "name": "参照軌道でカップを搬送・設置",
+    "service": "trajectory/reference-ik",
+    "operation": "carry"
   }
 }

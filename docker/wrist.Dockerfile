@@ -1,7 +1,18 @@
+FROM kata-base-replay:d3d92d92b8df AS replay
 FROM kata-base-wrist:985dbd39ac3a
 WORKDIR /project
-ENV PYTHONPATH=/kata:/project:/reference/visual_servo_dp:/reference/visual_servo_dp/runtime_packages PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/ultralytics OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-COPY kata/__init__.py kata/modules.py kata/http_client.py kata/detection.py /kata/kata/
+ENV PYTHONPATH=/kata:/project:/app:/app/tools:/opt/kata-pin/lib/python3.12/site-packages:/reference/visual_servo_dp:/reference/visual_servo_dp/runtime_packages PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/ultralytics OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+COPY --from=replay /usr/local/lib/python3.12/site-packages/cmeel.prefix/lib /opt/kata-pin/lib
+COPY --from=replay /app/tools/reference_ee_kinematics.py /app/tools/export_urdf_ee_trajectory.py /app/tools/urdf_viewer_assets.py /app/tools/ee_trajectory_viewer.html /app/tools/
+# Select the robot model helpers ahead of the unrelated NVIDIA tools package.
+RUN touch /app/tools/__init__.py
+COPY --from=replay /app/foxglove/inference-control-panel/src/model.ts /app/foxglove/inference-control-panel/src/model.ts
+COPY --from=replay /app/deployments/anchorreplay/KAINA_metal_v4.urdf /app/deployments/anchorreplay/KAINA_metal_v4.urdf
+COPY --from=replay /app/kaina_policy/foreground_pointcloud.py /project/kaina_policy/
+COPY --from=replay /app/kaina_policy/integrations/ros2_cdr.py /project/kaina_policy/integrations/
+COPY kata/__init__.py kata/modules.py kata/http_client.py kata/detection.py kata/motion_client.py /kata/kata/
+COPY kata/trajectory/__init__.py kata/trajectory/artifacts.py kata/trajectory/wrist_dp.py /kata/kata/trajectory/
+COPY compat/replay/cupmovev3_umi_contract.py compat/replay/pick_place_phases.py compat/replay/pinocchio_ik.py compat/replay/visual_servo_dp.py compat/replay/segments.py /project/policies/reference_replay/
 COPY vendor/policies /project/policies
 COPY vendor/kaina_policy /project/kaina_policy
 COPY vendor/training /project/training

@@ -24,34 +24,65 @@ make dry-run
 
 ## モジュールと通信
 
-```text
-スマホ ─HTTP→ web ─HTTP→ executor ─スキル呼出し→ perception / trajectory
-カメラ4台 ─専用共有メモリ→ perception ←時刻付き関節実測─ robot-io
-perception ─アンカー・同期マスク→ trajectory ↔ wrist-dp（手先の補正量）
-trajectory ─時刻付き38関節区間→ robot-io ─Zenoh/UDP⇄ 外部制御PC
-executor ─停止要求→ robot-io
+`trajectory` は軌道スキルの分類で、配下の各サービスが独立したDockerコンテナとして動く。スキルIDの呼出先に対応する階層を枠で示す。実線は通常の呼び出し、点線は実機モードで追加される接続。
+
+```mermaid
+flowchart TB
+    phone["スマホのブラウザ"]
+    pc["外部制御PC"]
+    subgraph kata["Jetson / KATA"]
+        web["web<br/>操作画面"]
+        executor["executor<br/>タスク定義の順にスキルを実行"]
+        perception["perception<br/>物体認識・時刻同期"]
+        subgraph trajectory["trajectory / 軌道スキル"]
+            ik["reference-ik<br/>Pinocchio IK・参照軌道の再生"]
+            dp["wrist-dp<br/>カップ把持位置の補正"]
+        end
+        io["robot-io<br/>50 Hzの補間・送信"]
+        subgraph cameras["カメラ取得 / 実機モード"]
+            d435["d435"]
+            gemini["gemini"]
+            wl["wrist-left"]
+            wr["wrist-right"]
+        end
+    end
+    phone -->|HTTP| web
+    web -->|開始・停止・状態| executor
+    executor -->|観測・再観測| perception
+    executor -->|計画・接近・搬送・ホーム| ik
+    executor -->|左右の把持補正| dp
+    executor -->|停止・終了| io
+    dp -->|画像履歴・マスクを要求| perception
+    ik -->|参照軌道の区間| io
+    dp -->|把持補正の区間| io
+    cameras -.->|共有メモリ| perception
+    perception -.->|関節実測履歴を要求| io
+    io -.->|Zenoh / UDP・指令送信と実測受信| pc
 ```
+
+観測済みアンカー、接近終了時の姿勢、補正後の軌道は実行ID・ステップ番号付きで `/runs` に保存する。両方の軌道スキルが同じ送信セッションを使い、切り替え中の保持は `robot-io` が担当する。
 
 | サービス | 実装と通信 |
 |---|---|
 | `web` | スマホ画面と開始・停止・初期姿勢・状態取得の4つのHTTP経路。外部へ公開するのはこのWebポートだけ。 |
 | `executor` | タスクJSONを展開し、スキルを順に呼んで結果と実行状態を記録する。コンテナはPython標準ライブラリで動く。 |
 | `perception` | D435の机・カップの位置推定、左右手首・Geminiのカップと手のマスク生成、画像と関節実測の時刻合わせを担当する。ライブではカメラ用メモリを読む。 |
-| `trajectory` | 認識済みアンカーで参照軌道を変換し、IKで38関節の時刻付き軌道を生成する。接近中はDPの補正を取り込み、区間単位でI/Oへ渡す。 |
-| `wrist-dp` | 認識サービスのマスクと両手の姿勢から手先の局所補正を推論する。モデルと前処理のハッシュを検証する。 |
+| `trajectory/reference-ik` | アンカーから参照軌道を変換し、Pinocchio IKで38関節の軌道を作る。初期姿勢、把持前の接近、補正後の搬送・設置、やかんの教示区間を再生する。 |
+| `trajectory/wrist-dp` | カップ把持用。接近終了時の姿勢を受け取り、同期マスク・手先実測姿勢からGPUで局所補正を推論する。実機では5 Hzで補正のIKを解いてI/Oに送り、把持から教示軌道へ戻るための関節列を保存する。 |
 | `robot-io` | 実機モードで唯一制御PC向けのネットワークに参加する。ROS 2 CDRで `joint_states` を読み、既存のPC入力 `kaina/policyhub/command` へ直接送信する。録画モードでは同じ送信ループをコンテナ内の模擬関節に接続する。 |
 
 50 Hzの補間・送信は `robot-io` の専用スレッドで動く。推論やスキル切替の間は直前の指令を保持する。スマホの停止操作は実行IDを指定してI/Oへ直接伝わる。実行器の終了は実行ごとのファイルロックでも検出し、遅れて届いた区間による再開を防ぐ。
 
 ## AnchorReplayの実行順
 
-`library/tasks/sadocupyakan-v2.json` に10ステップを定義している。
+`library/tasks/sadocupyakan-v2.json` の14ステップを `executor` が直接呼ぶ。
 
-1. 右側のカップと机を観測し、540フレームの初期計画を作る。
-2. 計画したアンカーを照合し、初期姿勢に移動してからもう一度照合する。
-3. 右手のカップ区間を実行する。実機では接近時に5 Hzの手首補正を使い、指の状態を保持して教示軌道に復帰する。
-4. フレーム144〜325のやかんの教示動作を経て、328の観測姿勢まで送る。
-5. I/Oが328の指令を送った時刻より後の観測でカップを測り直す。左手の残りの区間を実行して初期姿勢に戻る。
+| ステップ | 呼出先と動作 |
+|---|---|
+| 1〜5 | `perception` で右側のカップと机を観測 → `reference-ik` で540フレームを計画 → `perception` で照合 → `reference-ik` で初期姿勢へ移動 → `perception` で再照合 |
+| 6〜8 | 右手で `reference-ik` が接近 → `wrist-dp` が把持位置を補正 → `reference-ik` が搬送・設置 |
+| 9〜10 | `reference-ik` がやかんの教示区間を再生し、フレーム328を送信 → `perception` が送信時刻より後の観測でカップの位置を更新 |
+| 11〜14 | 左手で `reference-ik` が新しいアンカーに合わせて接近 → `wrist-dp` が把持位置を補正 → `reference-ik` が搬送・設置 → `reference-ik` が初期姿勢に復帰 |
 
 D435と手首DPは異なる新しい観測で3回連続してカップを検出できない場合に `target_not_detected` を返す。新しい観測が取得できない場合は `observation_unavailable` となる。画面の「完了」は再生の完了を示す。把持・設置の物理的な成否判定は今後の実装項目。
 
@@ -59,9 +90,9 @@ D435と手首DPは異なる新しい観測で3回連続してカップを検出�
 
 ## タスクとスキルの追加
 
-`library/skills.json` はスキルごとのサービスと操作を定義する。タスクJSONの各ステップは `skill`、`profile`、必要に応じて腕や区間などの `args` を持つ。従来の `anchor-replay-v1` を呼ぶタスクも同じ手順に展開する。実行に使ったプロファイルは実行ごとに保存する。
+`library/skills.json` はスキルごとのサービスと操作を定義する。タスクJSONの各ステップは `skill`、`profile`、必要に応じて腕や区間などの `args` を持つ。`service` の階層名を実際のDockerサービスへ解決する。従来の `anchor-replay-v1` と、腕を指定する `replay-anchored` も、個別のスキル呼び出しに展開する。実行に使ったプロファイルは実行ごとに保存する。
 
-実行状態は `runs/<実行ID>/state.json`。各ステップは小さな成果物参照を渡し、観測は `step-N/scene.json`、軌道は計画ステップの `plan/trajectory.npz`、フレーム境界の指令・送信時刻は `boundary.json` に記録する。I/Oの全指令と実測値は `robot-io.jsonl`、送信件数と終了理由は `robot-io.json` に保存する。
+実行状態は `runs/<実行ID>/state.json`。各ステップは小さな成果物参照を渡し、観測は `step-N/scene.json`、軌道は計画ステップの `plan/trajectory.npz`、フレーム境界の指令・送信時刻は `boundary.json` に記録する。接近スキルと補正スキル間では `handoff.json`・`approach.npz`、補正スキルと搬送スキル間では `correction.json`・`correction.npz` を渡す。各受け手が腕、発行元ステップ、データのSHA-256を照合する。I/Oの全指令と実測値は `robot-io.jsonl`、送信件数と終了理由は `robot-io.json` に保存する。
 
 ## 再構築と検証
 
@@ -69,4 +100,4 @@ D435と手首DPは異なる新しい観測で3回連続してカップを検出�
 
 既存Jetsonから初めて移行するときのコマンドは `./scripts/import-baseline /path/to/kaina-policy-platform`。教示とエンコーダのSHA-256、diffusion-policyのコミットを確認し、資産をKATAの `assets/` にコピーする。4つの既存Dockerイメージに固定IDからKATA専用タグを付ける。移行後の起動とビルドはKATAのソース、コピーした資産、Jetson内のDockerイメージで完結する。別のJetsonへの移設にはGit管理のソースに加え、`assets/` と対応するイメージ（およびWeb用の `python:3.12-slim`）が必要になる。
 
-`make test` は軌道互換性、GPU推論、未検出・再検出、停止・再起動を確認する。合成の空の机を別コンテナのD435共有メモリから認識する試験と、隔離した模擬制御PCへ実際の `robot-io` がZenoh UDPで連続送信する試験を含む。最後にWebから停止と再生を行い、旧版の関節軌道・時刻・手先姿勢のSHA-256、左右のGPU出力、328の送信と再観測の時刻順、実機送信0件を検証する。
+`make test` は軌道互換性、GPU推論、未検出・再検出、停止・再起動を確認する。合成の空の机を別コンテナのD435共有メモリから認識する試験と、隔離した模擬制御PCへ実際の `robot-io` がZenoh UDPで連続送信する試験を含む。最後にWebから停止と再生を行い、14回の直接呼び出し、旧版の関節軌道・時刻・手先姿勢のSHA-256、左右のGPU出力、7つの再生区間の全指令と受け渡し姿勢、328の送信と再観測の時刻順、実機送信0件を検証する。

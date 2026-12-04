@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 "${stack[@]}" up -d --build --wait
 "${stack[@]}" run --rm --no-deps -v "$PWD/tests:/tests:ro" \
-  --entrypoint python trajectory -m unittest discover -s /tests -v
+  -v "$PWD/kata:/kata/kata:ro" --entrypoint python reference-ik -m unittest discover -s /tests -v
 docker run --rm --network none -e KATA_MODE=live -v "$PWD/library:/kata/library:ro" -v "$PWD/tests:/tests:ro" \
   --entrypoint python kata-robot-io:v2 /tests/zenoh_loopback.py
 docker run --rm -d --name "$project-camera" --network none -e PYTHONPATH=/app:/vendor -v "$PWD/vendor:/vendor:ro" \
@@ -25,6 +25,6 @@ docker run --rm -d --name "$project-camera" --network none -e PYTHONPATH=/app:/v
   --entrypoint python kata-camera-d435:aa85055d1e4a /tests/camera_ring.py publish >/dev/null
 "${stack[@]}" run --rm --no-deps -e KATA_MODE=live -v "$PWD/tests:/tests:ro" -v "$volume:/dev/shm" \
   --entrypoint python perception /tests/camera_ring.py check
-"${stack[@]}" run --rm --no-deps -v "$PWD/tests:/tests:ro" --entrypoint python trajectory /tests/distributed_observation.py
+"${stack[@]}" run --rm --no-deps -v "$PWD/tests:/tests:ro" -v "$PWD/library:/kata/library:ro" --entrypoint python wrist-dp /tests/distributed_observation.py
 address=$("${stack[@]}" port web 8080)
 python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR"

@@ -1,11 +1,9 @@
 """Bridge palm-only DP corrections into reference replay."""
 
 import base64
-from concurrent.futures import Future
 from dataclasses import replace
 import json
 from pathlib import Path
-import threading
 import time
 
 import numpy as np
@@ -13,6 +11,7 @@ import numpy as np
 from kata.observations import recent_wrist_frames
 from kata.http_client import request_json
 from tools.pointcloud_reference_baseline import dump, read, smoothstep
+from .segments import play_segment, while_holding
 from . import cupmovev3
 from .pick_place_hybrid import ROOT, execution_phases, timing
 from .pick_place_phases import ACTION_STEPS, FINGER_JOINTS, FPS, REFINEMENT_SCHEMA, SIDES, interpolate_pose, palm_goals
@@ -106,40 +105,6 @@ def refine_phase(solver, commands, nominal, recorded_joints, phase, measured, re
                          nominal_commit=nominal[phase.commit, side].tolist(), refined_commit=corrected[-1].tolist(),
                          inference_ms=response['inference_ms'], checkpoint_sha256=response['checkpoint_sha256'],
                          max_ik_error_m=max(info['position_error_m'] for info in records))
-
-
-def play_segment(send, phase, commands, times, settings, settle=0., *, phase_windows=(), until=None):
-    if hasattr(send, "segment"):
-        return send.segment(phase, commands, times, settle=settle, until=until)
-    start = time.monotonic()
-    first = times[0]
-    times = times - first
-    period = 1. / settings['command_hz']
-    ticks = int(np.ceil((times[-1] + settle) / period - 1e-9))
-    for tick in range(ticks + 1):
-        elapsed = times[-1] if tick == ticks else min(tick * period, times[-1])
-        target = np.array([np.interp(elapsed, times, values) for values in commands.T])
-        # Keep an exact frame boundary in the new phase despite float rounding.
-        at = first + elapsed + 1e-9
-        label = next((label for begin, end, label in phase_windows if begin <= at < end), phase)
-        send(target, label, start + tick * period)
-        if until is not None and until():
-            return first + elapsed, target
-
-
-def while_holding(work, send, joints, phase, command_hz):
-    result = Future()
-
-    def compute():
-        try:
-            result.set_result(work())
-        except Exception as error:
-            result.set_exception(error)
-
-    threading.Thread(target=compute, daemon=True).start()
-    while not result.done():
-        send(joints, phase, time.monotonic() + 1. / command_hz)
-    return result.result()
 
 
 def play(config, output, reference, client, commands, times, stream, send, stop, *, observe_handover=None):

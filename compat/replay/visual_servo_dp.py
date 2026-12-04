@@ -8,10 +8,8 @@ from kata.detection import wrist_target
 from scipy.spatial.transform import Rotation
 
 from kata.http_client import request_json
-from tools.pointcloud_reference_baseline import read, smoothstep
-from .pick_place_hybrid import ROOT
 from .pick_place_phases import FPS, SIDES, interpolate_pose
-from .pick_place_refinement import play_segment, while_holding, wrist_history
+from .segments import play_segment, smoothstep, while_holding
 from .pinocchio_ik import ARM_INDICES, IKError, TablePinocchioIK
 
 
@@ -22,6 +20,8 @@ class VisualServoClient:
     def __init__(self, settings):
         self.url = settings['url']
         self.timeout = settings['timeout_seconds']
+        from .pick_place_hybrid import ROOT
+        from kata.modules import read
         manifest = read(ROOT / settings['checkpoint'] / 'refinement.json')
         self.expected = dict(name='wrist_visual_servo_dp', task='cupmovev3', schema=SCHEMA, action_steps=1,
                              checkpoint_sha256=manifest['policy_sha256'], detector_sha256=manifest['detector_sha256'])
@@ -216,6 +216,7 @@ def play_pick(config, solver, reference, client, phase, commands, nominal, times
                                 'timestamp_ns': capture.timestamp_ns}
                          for name, capture in zip(CAMERAS, entry.cameras, strict=True)} for entry in history]
         else:
+            from .pick_place_refinement import wrist_history
             ((frame, jpeg),) = wrist_history(config['cameras'], phase.side, after_ns, stop, single=True)
             measured, received = stream.feedback_sample()
             if abs(received - frame['monotonic_ns']) > 100_000_000:

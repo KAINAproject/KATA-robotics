@@ -7,6 +7,7 @@ import time
 from uuid import UUID
 
 from .detection import RunSignal, TargetNotDetected
+from .modules import SKILL_SERVICES
 
 
 class Conflict(Exception):
@@ -42,14 +43,20 @@ class TaskCatalog:
             skill = self.skills[step["skill"]]
             if step["profile"] not in self.profiles:
                 raise ValueError("Unknown skill profile")
-            if "recipe" in skill:
+            if "steps" in skill:
+                group = step["skill"]
+                if group in stack:
+                    raise ValueError("Recursive skill group")
+                nested = [dict(step, skill=name) for name in skill["steps"]]
+                result.extend(self.expand(nested, (*stack, group)))
+            elif "recipe" in skill:
                 recipe = skill["recipe"]
                 if recipe in stack:
                     raise ValueError("Recursive skill recipe")
                 nested = [dict(item, profile=step["profile"]) for item in self.tasks[recipe]["steps"]]
                 result.extend(self.expand(nested, (*stack, recipe)))
             else:
-                if skill["service"] not in {"perception", "trajectory"}:
+                if skill["service"] not in SKILL_SERVICES:
                     raise ValueError("Unknown skill service")
                 result.append(step)
         return result

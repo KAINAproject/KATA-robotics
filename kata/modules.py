@@ -15,8 +15,12 @@ from .http_client import request_json
 
 RUNS = Path(os.environ.get("KATA_RUNS", "/runs"))
 MODE = os.environ.get("KATA_MODE", "recorded")
-SERVICES = {"perception": "http://perception:8080", "trajectory": "http://trajectory:8080",
-            "robot-io": "http://robot-io:8080", "wrist-dp": "http://wrist-dp:8081"}
+SKILL_SERVICES = {
+    "perception": "http://perception:8080",
+    "trajectory/reference-ik": "http://reference-ik:8080",
+    "trajectory/wrist-dp": "http://wrist-dp:8081",
+}
+SERVICES = {**SKILL_SERVICES, "robot-io": "http://robot-io:8080"}
 
 
 def read(path):
@@ -139,7 +143,7 @@ def skill_once(service, job):
         return result
 
 
-def serve(service):
+def serve(service, port=8080, *, max_request_bytes=16 * 1024 * 1024):
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status, result):
             data = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
@@ -154,16 +158,19 @@ def serve(service):
 
         def do_GET(self):
             if self.path == "/health":
-                self.answer(200, {"status":"ok", "service":service.name, "mode":MODE})
+                info = service.health() if hasattr(service, "health") else {}
+                self.answer(200, {"status":"ok", "service":service.name, "mode":MODE, **info})
             else:
                 self.answer(404, {})
 
         def do_POST(self):
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                if not 0 < size <= 16 * 1024 * 1024:
+                if not 0 <= size <= max_request_bytes or (size == 0 and self.path != "/reset"):
                     raise ValueError("Invalid message size")
-                body = json.loads(self.rfile.read(size))
+                body = json.loads(self.rfile.read(size)) if size else {}
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a JSON object")
                 route = self.path.lstrip("/")
                 result = skill_once(service, body) if route == "skill" else service.handle(route, body)
             except Exception as exc:
@@ -174,7 +181,7 @@ def serve(service):
         def log_message(self, *args):
             pass
 
-    with ThreadingHTTPServer(("0.0.0.0", 8080), Handler) as server:
+    with ThreadingHTTPServer(("0.0.0.0", port), Handler) as server:
         def shutdown(*_):
             Thread(target=server.shutdown, daemon=True).start()
         signal.signal(signal.SIGTERM, shutdown)

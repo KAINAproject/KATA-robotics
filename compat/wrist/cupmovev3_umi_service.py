@@ -9,7 +9,7 @@ from contextlib import closing
 from hashlib import sha256 as image_digest
 import json
 import zlib
-from kata.modules import call
+from kata.modules import call, serve
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -19,7 +19,6 @@ import cv2
 import numpy as np
 import torch
 
-from policies.common.http_server import serve
 from policies.common.training_contract import sha256
 from policies.wrist_dp.cupmovev3_umi_servo import (
     CAMERAS, HISTORY, IMAGE_SIZE, INFERENCE_SEED, SCHEMA, encode_masks, load_servo, load_umi_encoder, predict_encoded,
@@ -121,9 +120,14 @@ class CupMoveUmiService:
             raise ValueError('Expected 24 measured finger angles per history step')
         return triples, identities, palms, fingers
 
-    def infer(self, observation, context):
+    def infer(self, observation, context, *, timeout=None):
         start = perf_counter()
-        result = self._worker.submit(self._infer, observation, context).result()
+        future = self._worker.submit(self._infer, observation, context)
+        try:
+            result = future.result(timeout=timeout)
+        except TimeoutError as exc:
+            future.cancel()
+            raise RuntimeError("手首DPの推論がタイムアウトしました") from exc
         return dict(result, inference_ms=(perf_counter() - start) * 1000)
 
     @torch.inference_mode()
@@ -195,7 +199,8 @@ def main():
         checks = recorded_check(policy, args.bundle)
         print(json.dumps({**policy.health(), 'recorded_checks': checks}), flush=True)
         if not args.check:
-            serve(policy, args.port, host='0.0.0.0')
+            from kata.trajectory.wrist_dp import WristDP
+            serve(WristDP(policy, args.bundle), args.port, max_request_bytes=64 * 1024 * 1024)
 
 
 if __name__ == '__main__':

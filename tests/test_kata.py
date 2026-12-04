@@ -13,7 +13,7 @@ import numpy as np
 from kata.scene import capture_cup
 from kata.detection import NoTarget, ObservationUnavailable, RunSignal, TargetNotDetected, find_target
 from kata.journal import CommandJournal
-from kata.tasks import Conflict, TaskRunner
+from kata.tasks import Conflict, TaskCatalog, TaskRunner
 from policies.reference_replay.execution import CommandStream
 from policies.reference_replay.pick_place_vision import choose_component
 
@@ -87,6 +87,16 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(state["state"], "complete")
             self.assertEqual(calls, [("home","sadocupyakan-v2","step-1"),
                                      ("reference","sadocupyakan-v2","step-2")])
+
+    def test_existing_cup_skill_steps_expand_into_direct_trajectory_providers(self):
+        catalog = TaskCatalog(LIBRARY)
+        step = {"skill": "replay-anchored", "profile": "sadocupyakan-v2", "args": {"side": "left"}}
+        steps = catalog.expand([step])
+        services = [catalog.skills[item["skill"]]["service"] for item in steps]
+        self.assertEqual(services, ["trajectory/reference-ik", "trajectory/wrist-dp", "trajectory/reference-ik"])
+        self.assertTrue(all(item["args"] == {"side": "left"} for item in steps))
+        self.assertEqual(catalog.expand([{"skill":"anchor-replay-v1", "profile":"sadocupyakan-v2"}]),
+                         catalog.steps("sadocupyakan-v2", "start"))
 
     def test_double_start_stop_and_idempotent_replay(self):
         started = Event()

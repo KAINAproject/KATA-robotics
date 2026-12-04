@@ -1,13 +1,10 @@
-"""Trajectory-side contracts for buffered motion and synchronized DP observations."""
-from types import SimpleNamespace
+"""Client for the local 50 Hz robot I/O service."""
 import time
 from uuid import uuid4
+
 import numpy as np
 
-from policies.reference_replay.cupmovev3_umi_contract import CAMERAS, service_identity
-from policies.reference_replay.pick_place_hybrid import ROOT
-from policies.reference_replay.visual_servo_dp import VisualServoClient
-from .modules import call, read
+from .modules import call, read, run_dir, step_dir
 
 
 class RemoteMotion:
@@ -68,37 +65,15 @@ class RemoteMotion:
                     return first + state["elapsed"], self.last_command.copy()
                 return None
 
+    @classmethod
+    def for_skill(cls, job, stop):
+        token = read(step_dir(job, "io") / "io.json")["token"]
+        return cls(job, token, stop)
 
-class RemoteWrist(VisualServoClient):
-    def __init__(self, job, config):
-        settings = config["refinement"]
-        self.job = job
-        self.url = settings["url"]
-        self.timeout = settings["timeout_seconds"]
-        self.expected = service_identity(read(ROOT / settings["checkpoint"] / "refinement.json"))
-        self.observations = self
 
-    def history(self, after_ns, stop, *, timeout):
-        message = call("perception", "history", dict(self.job, after_ns=after_ns, timeout=timeout),
-                       timeout=timeout + 5)
-        samples = []
-        for row in message["history"]:
-            frames = [SimpleNamespace(**row["cameras"][name]) for name in CAMERAS]
-            samples.append(SimpleNamespace(cameras=frames, joints=np.array(row["joints"]),
-                                           joint_monotonic_ns=row["joint_monotonic_ns"], monotonic_ns=row["monotonic_ns"],
-                                           wire=row, identity={k:message[k] for k in ("detector_sha256","camera_sha256")}))
-        return samples
-
-    def infer_history(self, side, history, solver):
-        poses = [solver.forward(sample.joints) for sample in history]
-        rows = []
-        for sample, palms in zip(history, poses, strict=True):
-            row = dict(sample.wire, palms=palms.tolist())
-            joints = row.pop("joints")
-            if self.expected.get("finger_input", True):
-                row["fingers"] = np.asarray(joints)[np.r_[7:19,26:38]].tolist()
-            rows.append(row)
-        body = dict(observation=dict(history=rows, **history[-1].identity), context={"side":side})
-        response = call("wrist-dp", "infer", body, timeout=self.timeout)
-        action, response = self.result(side, response)
-        return action, response, poses[-1]
+def abort_motion(job):
+    (run_dir(job) / "cancelled").touch()
+    try:
+        call("robot-io", "cancel", job, timeout=1)
+    except RuntimeError:
+        pass
