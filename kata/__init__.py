@@ -1,0 +1,1 @@
+"""KATA robot task execution."""

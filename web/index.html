@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>KATA 操作盤</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <strong>KATA <span>型</span></strong>
+    <span id="mode">接続中</span>
+  </header>
+  <main>
+    <h1>ロボット操作盤</h1>
+    <section class="panel">
+      <label for="task">タスク</label>
+      <select id="task" disabled></select>
+      <div class="status">
+        <span class="caption">実行状態</span>
+        <p id="state" role="status">接続中</p>
+        <p id="detail"></p>
+      </div>
+      <p id="error" role="alert" hidden></p>
+      <div class="controls">
+        <button id="start" disabled>再生を開始</button>
+        <button id="stop" disabled>停止</button>
+      </div>
+      <button class="home" id="home" disabled>初期姿勢へ移動</button>
+    </section>
+  </main>
+</body>
+</html>

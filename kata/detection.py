@@ -1,0 +1,79 @@
+"""Retry only ambiguous or missing targets, using a fresh acquisition for each attempt."""
+
+from threading import Event, Lock
+
+
+class RunSignal(Event):
+    """Wake the command loop immediately, preserving the cause of a worker fault."""
+    def __init__(self):
+        super().__init__()
+        self._cause_lock = Lock()
+        self.failure = None
+
+    def fail(self, error):
+        with self._cause_lock:
+            if not self.is_set():
+                self.failure = error
+                self.set()
+
+
+class NoTarget(ValueError):
+    """A valid observation did not uniquely identify the requested target."""
+
+
+class TargetNotDetected(RuntimeError):
+    code = "target_not_detected"
+
+    def __init__(self, source, attempts):
+        self.source = source
+        self.attempts = attempts
+        super().__init__(f"{source}でカップを検出できませんでした（{attempts}回）。")
+
+
+class ObservationUnavailable(RuntimeError):
+    code = "observation_unavailable"
+
+
+def find_target(source, attempts, after_ns, stop, acquire, evaluate):
+    """acquire returns (newest monotonic timestamp, sample). Errors other than NoTarget propagate."""
+    if type(attempts) is not int or attempts < 1:
+        raise ValueError("detection_attempts must be a positive integer")
+    cutoff = after_ns
+    for attempt in range(1, attempts + 1):
+        if stop.is_set():
+            raise InterruptedError("停止しました")
+        timestamp, sample = acquire(cutoff)
+        if timestamp <= cutoff:
+            raise ObservationUnavailable(f"{source}の観測時刻が更新されませんでした")
+        if stop.is_set():
+            raise InterruptedError("停止しました")
+        try:
+            result = evaluate(sample)
+        except NoTarget as miss:
+            if attempt == attempts:
+                error = TargetNotDetected(source, attempts)
+                stop.fail(error)
+                raise error from miss
+            cutoff = timestamp
+            continue
+        if stop.is_set():
+            raise InterruptedError("停止しました")
+        return sample, result
+
+
+def wrist_target(client, side, solver, after_ns, stop, timeout, attempts):
+    def acquire(cutoff):
+        history = client.observations.history(cutoff + 1, stop, timeout=timeout)
+        if history is None:
+            raise ObservationUnavailable(f"{side}手の同期画像と関節状態を取得できませんでした")
+        return history[-1].monotonic_ns, history
+
+    def evaluate(history):
+        action, response, palms = client.infer_history(side, history, solver)
+        if response["status"] == "target_not_visible":
+            raise NoTarget(side)
+        if action is None:
+            raise ValueError("Wrist policy returned no action for a visible target")
+        return action, response, palms
+
+    return find_target(f"手首DP（{side}）", attempts, after_ns - 1, stop, acquire, evaluate)

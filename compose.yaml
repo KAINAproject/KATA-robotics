@@ -1,0 +1,56 @@
+name: kata
+services:
+  wrist-dp:
+    image: kata-wrist-dp:v1
+    build:
+      context: .
+      dockerfile: docker/wrist.Dockerfile
+    pull_policy: never
+    runtime: nvidia
+    init: true
+    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    volumes:
+      - ./assets/reference:/reference:ro
+      - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
+      - ./assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro
+    networks: [modules]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
+      start_period: 90s
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  executor:
+    image: kata-executor:v1
+    build:
+      context: .
+      dockerfile: docker/executor.Dockerfile
+    pull_policy: never
+    init: true
+    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    environment:
+      KATA_MODE: recorded
+      NO_PROXY: "*"
+    volumes:
+      - ./assets/reference:/app/deployments/anchorreplay_sadocupyakan_v2:ro
+      - ./library:/kata/library:ro
+      - ./runs:/runs
+    networks: [modules]
+    depends_on:
+      wrist-dp: {condition: service_healthy}
+    stop_grace_period: 25s
+  web:
+    image: kata-web:v1
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    pull_policy: never
+    init: true
+    ports:
+      - "${KATA_WEB_IP:-127.0.0.1}:${KATA_WEB_PORT:-18991}:8080"
+    networks: [phone, modules]
+    depends_on: [executor]
+networks:
+  modules:
+    internal: true
+  phone: {}

@@ -1,0 +1,71 @@
+x-usb-camera: &usb-camera
+  pull_policy: never
+  network_mode: none
+  restart: on-failure
+  group_add: [video]
+  volumes:
+    - /dev:/dev
+    - camera-frames:/dev/shm
+  device_cgroup_rules: ["c 189:* rmw", "c 81:* rmw"]
+
+x-wrist-camera: &wrist-camera
+  image: kata-executor:v1
+  pull_policy: never
+  init: true
+  network_mode: none
+  group_add: [video]
+  volumes:
+    - /dev:/dev
+    - camera-frames:/dev/shm
+    - ./library:/kata/library:ro
+  device_cgroup_rules: ["c 81:* rmw"]
+  entrypoint: ["python", "-m", "kata.wrist_camera"]
+
+services:
+  d435:
+    <<: *usb-camera
+    image: kata-camera-d435:aa85055d1e4a
+    environment:
+      KAINA_SHARED_MEMORY_NAME: kaina_d435_frames
+      KAINA_RGBD_WIDTH: 1280
+      KAINA_RGBD_HEIGHT: 720
+      KAINA_SHARED_MEMORY_RING_SLOTS: 16
+      KAINA_IMAGE_CROP_BOTTOM: 0.9
+  gemini:
+    <<: *usb-camera
+    image: kata-camera-gemini336:a4169543ec28
+    environment:
+      KAINA_SHARED_MEMORY_NAME: kaina_gemini336_frames
+      KAINA_RGBD_WIDTH: 1280
+      KAINA_RGBD_HEIGHT: 720
+      KAINA_RGBD_FPS: 30
+      KAINA_SHARED_MEMORY_RING_SLOTS: 16
+      KAINA_IMAGE_CROP_BOTTOM: 1.0
+  wrist-left:
+    <<: *wrist-camera
+    command: ["left"]
+  wrist-right:
+    <<: *wrist-camera
+    command: ["right"]
+  executor:
+    volumes:
+      - camera-frames:/dev/shm
+    environment:
+      KATA_MODE: live
+    networks:
+      controller: {gw_priority: 1}
+      modules: {}
+    depends_on:
+      d435: {condition: service_started}
+      gemini: {condition: service_started}
+      wrist-left: {condition: service_started}
+      wrist-right: {condition: service_started}
+networks:
+  controller: {}
+volumes:
+  camera-frames:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1g,mode=1777

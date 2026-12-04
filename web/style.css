@@ -1,0 +1,154 @@
+:root {
+  font-family: Inter, "Noto Sans JP", "Hiragino Sans", sans-serif;
+  color: #17352f;
+  background: #f6f5ef;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px max(5vw, 18px);
+  border-bottom: 1px solid #c4cdc4;
+  background: #fafaf6;
+}
+
+header strong {
+  font: 700 1.45rem system-ui, sans-serif;
+  letter-spacing: .05em;
+}
+
+header strong span {
+  font: 500 1rem serif;
+  border-left: 1px solid #b8c3ba;
+  margin-left: 8px;
+  padding-left: 11px;
+}
+
+#mode {
+  font-size: .85rem;
+  font-weight: 600;
+  color: #355749;
+}
+
+main {
+  max-width: 620px;
+  margin: clamp(30px, 9vh, 90px) auto;
+  padding: 0 18px;
+}
+
+h1 {
+  font-size: clamp(1.8rem, 6vw, 2.5rem);
+  letter-spacing: -.04em;
+  margin: 0 0 24px;
+}
+
+.panel {
+  background: white;
+  border: 1px solid #c5cec5;
+  border-radius: 16px;
+  padding: clamp(20px, 5vw, 36px);
+}
+
+label, .caption {
+  display: block;
+  font-size: .875rem;
+  font-weight: 650;
+  color: #476256;
+  margin: 0 0 8px;
+}
+
+select, button {
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 14px;
+  font: inherit;
+  border-radius: 8px;
+}
+
+select {
+  background: #fff;
+  border: 1px solid #9aada1;
+  color: #17352f;
+}
+
+.status {
+  border-block: 1px solid #dce2dc;
+  margin: 24px 0;
+  padding: 22px 0;
+  min-height: 112px;
+}
+
+p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+#state {
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+
+#detail {
+  color: #50615a;
+  font-size: .9rem;
+}
+
+#error {
+  padding: 10px 12px;
+  margin: 0 0 16px;
+  background: #faebe7;
+  color: #842b1e;
+  border-radius: 6px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 10px;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 700;
+  border: 1px solid transparent;
+  background: #185b49;
+  color: #fff;
+}
+
+button:focus-visible, select:focus-visible {
+  outline: 3px solid #c28632;
+  outline-offset: 2px;
+}
+
+#stop {
+  background: #873d31;
+}
+
+.home {
+  margin-top: 10px;
+  color: #234638;
+  background: #fafaf6;
+  border-color: #abbcaf;
+}
+
+button:disabled {
+  background: #e9eee9;
+  color: #829087;
+  border-color: transparent;
+  cursor: default;
+}
+
+button:active:enabled {
+  filter: brightness(.88);
+}

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source_root="$(realpath "${1:-$HOME/kaina-policy-platform}")"
+ref=deployments/anchorreplay_sadocupyakan_v2
+encoder=models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint
+upstream=.cache/diffusion-policy-native1280-20261124
+test "$(git -C "$source_root/$upstream" rev-parse HEAD)" = 5ba07ac6661db573af695b419a7947ecb704690f
+(
+  cd "$source_root"
+  sha256sum -c <<'HASHES'
+7133fbcb58927469b16e9f358403dca4183092aa93fe12af1f1260d5433804ab  deployments/anchorreplay_sadocupyakan_v2/reference.json
+274061676eee4f144cbb864870402b1664ee0e392a40b77d57ce123fd6f61dc7  models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint/policy.pt
+HASHES
+)
+mkdir -p assets/{reference,encoder,upstream}
+rsync -aL --exclude __pycache__ "$source_root/$ref/" assets/reference/
+rsync -aL "$source_root/$encoder/" assets/encoder/
+rsync -aL --exclude __pycache__ "$source_root/$upstream/" assets/upstream/
+while read -r digest image; do
+  docker image tag "sha256:$digest" "$image"
+done <<'IMAGES'
+d3d92d92b8df9fac69d523603e97a9e8cc9a5914a138c8a9224451f8f77d4e36 kata-base-replay:d3d92d92b8df
+985dbd39ac3af9380ed7056543b7c86f765f62346c2d8f6dcd7befc468b41a7a kata-base-wrist:985dbd39ac3a
+aa85055d1e4a2e97f28264733dec1ebafc8565a04cd087f568b0336c034fdaca kata-camera-d435:aa85055d1e4a
+a4169543ec2860e4127c3c4d3c45c6a69bd3af84cb027c39d1b787122acf5cd7 kata-camera-gemini336:a4169543ec28
+IMAGES

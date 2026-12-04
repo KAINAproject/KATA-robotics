@@ -1,0 +1,158 @@
+import copy
+import json
+from pathlib import Path
+from threading import RLock, Thread
+import time
+from uuid import UUID
+
+from .detection import RunSignal, TargetNotDetected
+
+
+class Conflict(Exception):
+    pass
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def write(path, value):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+    tmp.replace(path)
+
+
+class TaskCatalog:
+    def __init__(self, library):
+        self.skills = read(library / "skills.json")
+        self.profiles = {p.stem: p for p in (library / "profiles").glob("*.json")}
+        self.tasks = {}
+        for path in sorted((library / "tasks").glob("*.json")):
+            task = read(path)
+            if task["id"] != path.stem or not task["steps"]:
+                raise ValueError(f"Invalid task: {path.name}")
+            for step in task["steps"]:
+                skill = self.skills[step["skill"]]
+                if skill["executor"] not in {"anchor_replay", "reference_home"} or step["profile"] not in self.profiles:
+                    raise ValueError(f"Unsupported step in {path.name}")
+            self.tasks[task["id"]] = task
+
+    def steps(self, task_id, action):
+        if task_id not in self.tasks or action not in {"start", "home"}:
+            raise ValueError("タスクまたは操作が見つかりません")
+        steps = self.tasks[task_id]["steps"]
+        if action == "home":
+            return [{"skill": "reference-home-v1", "profile": steps[0]["profile"]}]
+        return steps
+
+
+class TaskRunner:
+    def __init__(self, library, runs, mode, run_step):
+        if mode not in {"recorded", "live"}:
+            raise ValueError("KATA_MODE must be recorded or live")
+        self.catalog = TaskCatalog(library)
+        self.runs, self.mode, self.run_step = runs, mode, run_step
+        runs.mkdir(parents=True, exist_ok=True)
+        self.lock = RLock()
+        self.worker = None
+        self.closed = False
+        self.stop = RunSignal()
+        self.current = {"state": "idle"}
+        index = runs / "latest.json"
+        if index.exists():
+            self.current = read(runs / str(UUID(read(index)["run_id"])) / "state.json")
+            if self.current["state"] in {"running", "stopping"}:
+                self.current.update(state="interrupted", message="実行器が再起動しました")
+                self._save()
+
+    def _save(self):
+        write(self.runs / self.current["run_id"] / "state.json", self.current)
+
+    def status(self):
+        with self.lock:
+            tasks = [{"id": t["id"], "name": t["name"]} for t in self.catalog.tasks.values()]
+            return dict(mode=self.mode, tasks=tasks, run=copy.deepcopy(self.current))
+
+    def start(self, task_id, action, request_id):
+        steps = self.catalog.steps(task_id, action)
+        run_id = str(UUID(request_id))
+        with self.lock:
+            dest = self.runs / run_id
+            if (dest / "state.json").is_file():
+                previous = read(dest / "state.json")
+                if (previous["task"], previous["action"], previous["mode"]) != (task_id, action, self.mode):
+                    raise Conflict("同じ操作IDが別の実行に使用されています")
+                return previous
+            if self.worker is not None or self.closed:
+                raise Conflict("実行中の操作があります")
+            dest.mkdir(exist_ok=True)
+            self.stop = RunSignal()
+            self.current = dict(run_id=run_id, task=task_id, action=action, mode=self.mode,
+                                state="running", message="準備中", results=[], started_ns=time.time_ns())
+            self._save()
+            write(self.runs / "latest.json", {"run_id": run_id})
+            self.worker = Thread(target=self._run, args=(steps, dest), name="kata-task")
+            self.worker.start()
+            return copy.deepcopy(self.current)
+
+    def _progress(self, message):
+        with self.lock:
+            if not self.stop.is_set():
+                self.current["message"] = message
+                self._save()
+
+    def _run(self, steps, dest):
+        terminal = "complete"
+        message = "初期姿勢の処理が完了しました" if self.current["action"] == "home" else "再生処理が完了しました"
+        problem = None
+        try:
+            for i, step in enumerate(steps):
+                if self.stop.is_set():
+                    raise InterruptedError()
+                with self.lock:
+                    self.current.update(step=i + 1, skill=step["skill"])
+                    self._save()
+                result = self.run_step(self.catalog.skills[step["skill"]]["executor"],
+                                       self.catalog.profiles[step["profile"]], self.mode,
+                                       dest / f"step-{i + 1}", self.stop, self._progress)
+                with self.lock:
+                    self.current["results"].append(result)
+        except InterruptedError:
+            terminal, message = "stopped", "停止しました"
+        except Exception as exc:
+            problem = exc
+        finally:
+            with self.lock:
+                error = None
+                if self.stop.failure is not None:
+                    problem = self.stop.failure
+                elif self.stop.is_set():
+                    terminal, message, problem = "stopped", "停止しました", None
+                if problem is not None:
+                    terminal, message = "error", str(problem)
+                    error = {"code": getattr(problem, "code", "execution_error")}
+                    if isinstance(problem, TargetNotDetected):
+                        error.update(source=problem.source, attempts=problem.attempts)
+                self.current.update(state=terminal, message=message, error=error, ended_ns=time.time_ns())
+                try:
+                    self._save()
+                finally:
+                    self.worker = None
+
+    def cancel(self, run_id):
+        with self.lock:
+            if self.current.get("run_id") != run_id:
+                raise Conflict("実行IDが更新されています")
+            if self.worker is not None:
+                self.stop.set()
+                self.current.update(state="stopping", message="停止中")
+                self._save()
+            return copy.deepcopy(self.current)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            worker = self.worker
+            self.stop.set()
+        if worker is not None:
+            worker.join()

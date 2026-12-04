@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+command="${1:-status}"
+shift || true
+export KATA_UID="$(id -u)" KATA_GID="$(id -g)"
+if [[ -z "${KATA_WEB_IP:-}" ]] && command -v tailscale >/dev/null; then
+  KATA_WEB_IP="$(tailscale ip -4 2>/dev/null | head -n1)" || KATA_WEB_IP=""
+fi
+export KATA_WEB_IP="${KATA_WEB_IP:-127.0.0.1}"
+export KATA_WEB_PORT="${KATA_WEB_PORT:-18991}"
+base=(docker compose -f compose.yaml)
+live=("${base[@]}" -f compose.live.yaml)
+case "$command" in
+  build) exec "${base[@]}" build "$@" ;;
+  dry-run|live)
+    mkdir -p runs
+    if [[ "$command" == live ]]; then stack=("${live[@]}"); else stack=("${base[@]}"); fi
+    "${stack[@]}" up -d --build --remove-orphans --wait "$@"
+    echo "KATA $command · http://$KATA_WEB_IP:$KATA_WEB_PORT/"
+    ;;
+  down) exec "${live[@]}" down ;;
+  logs) exec "${live[@]}" logs "$@" ;;
+  status) exec "${live[@]}" ps -a ;;
+  *) echo 'Usage: scripts/kata {build|dry-run|live|down|logs|status}' >&2; exit 2 ;;
+esac

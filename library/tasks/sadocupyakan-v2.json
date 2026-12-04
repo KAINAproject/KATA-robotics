@@ -1,0 +1,5 @@
+{
+  "id": "sadocupyakan-v2",
+  "name": "カップとやかん",
+  "steps": [{"skill": "anchor-replay-v1", "profile": "sadocupyakan-v2"}]
+}

@@ -1,0 +1,144 @@
+{
+  "schema": "kaina-reference-replay-config-v1",
+  "reference_key": "sadocupyakanv2_anchorreplay",
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "reference": {
+    "episode_index": 4,
+    "scene_seconds": 0.5,
+    "robot_camera_prior": "deployments/anchorreplay_sadocupyakan_v2/d435_mount.json",
+    "bundle": "deployments/anchorreplay_sadocupyakan_v2/reference.json",
+    "bundle_sha256": "7133fbcb58927469b16e9f358403dca4183092aa93fe12af1f1260d5433804ab"
+  },
+  "cameras": {
+    "d435": "kaina_d435_frames",
+    "max_age_ms": 400,
+    "wait_seconds": 10,
+    "wrist": {
+      "right_serial": "200901010000",
+      "left_serial": "200901010001",
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "buffer_count": 4,
+      "rotation_degrees": 180,
+      "source": "usb"
+    },
+    "gemini336": "kaina_gemini336_frames"
+  },
+  "planning": {
+    "mode": "d435_wrist_dp",
+    "task": "cupmovev3",
+    "workspace_xy_m": [
+      [
+        0.25,
+        -0.44
+      ],
+      [
+        0.68,
+        0.48
+      ]
+    ],
+    "right_object_y_m": [
+      -0.41,
+      -0.055
+    ],
+    "handover_object_y_m": [
+      -0.09,
+      0.15
+    ],
+    "cup_height_m": [
+      0.016,
+      0.086
+    ],
+    "cup_diameter_m": [
+      0.085,
+      0.163
+    ],
+    "table_anchor_xy_m": [
+      0.43,
+      0.04
+    ],
+    "handover_observation_frame": 328,
+    "kettle_reference_frames": [
+      144,
+      325
+    ]
+  },
+  "refinement": {
+    "checkpoint": "deployments/anchorreplay_sadocupyakan_v2/umi_palm_only_20261202",
+    "url": "http://wrist-dp:8081",
+    "seed": 156,
+    "timeout_seconds": 1.5,
+    "rejoin_frames": 8,
+    "gain": 1.0,
+    "task": "cupmovev3",
+    "kind": "visual_servo_dp",
+    "update_hz": 5,
+    "goal_update_weight": 0.7,
+    "model_input": "umi",
+    "pick_handoff_distance_m": 0.1,
+    "grasp_position_tolerance_m": 0.005,
+    "stall_recovery": {
+      "watch_seconds": 0.4,
+      "movement_m": 0.002,
+      "lift_m": 0.02,
+      "lift_seconds": 0.4
+    },
+    "prediction_stop": {
+      "translation_m": 0.005,
+      "rotation_deg": 0.5
+    }
+  },
+  "ik": {
+    "position_tolerance_m": 0.002,
+    "rotation_tolerance_rad": 0.035,
+    "max_joint_correction_rad": null,
+    "max_iterations": 100
+  },
+  "execution": {
+    "rate": 1.0,
+    "command_hz": 50,
+    "max_speed_rad_s": null,
+    "home_max_speed_rad_s": null,
+    "home_min_seconds": 5,
+    "home_tolerance_rad": 0.15,
+    "home_settle_timeout_seconds": null,
+    "feedback_stale_seconds": 0.3,
+    "tracking_error_rad": 0.35,
+    "max_lag_seconds": 0.1,
+    "max_plan_age_seconds": 120,
+    "settle_seconds": 1,
+    "connect_timeout_seconds": 10,
+    "wait_for_home_settle": false,
+    "wait_for_manual_home_settle": false,
+    "tracking_joint_names": [
+      "right_shoulder_pitch",
+      "right_shoulder_roll",
+      "right_upperarm",
+      "right_elbow",
+      "right_forearm",
+      "right_wrist_pitch",
+      "right_wrist_yaw",
+      "left_shoulder_pitch",
+      "left_shoulder_roll",
+      "left_upperarm",
+      "left_elbow",
+      "left_forearm",
+      "left_wrist_pitch",
+      "left_wrist_yaw"
+    ]
+  },
+  "zenoh": {
+    "enabled": true,
+    "endpoint": "udp/192.168.11.2:7447?rel=0",
+    "connect_timeout_ms": 1000,
+    "joint_state_key": "joint_states",
+    "final_command_key": "kaina/kainacommand/command",
+    "policy_command_key": "kaina/policyhub/command",
+    "allow_command_publish": false,
+    "shadow_mode": false,
+    "publish_rgbd": false,
+    "isolate_final_command_session": true
+  },
+  "detection_attempts": 3
+}

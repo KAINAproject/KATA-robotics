@@ -1,0 +1,4 @@
+{
+  "anchor-replay-v1": {"name": "SadoCupYakan AnchorReplay", "executor": "anchor_replay"},
+  "reference-home-v1": {"name": "参照の初期姿勢", "executor": "reference_home"}
+}

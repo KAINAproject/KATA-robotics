@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export KATA_UID="$(id -u)" KATA_GID="$(id -g)"
+project="kata-test-$$"
+stack=(docker compose -p "$project" -f compose.yaml)
+volume="$project-frames"
+test_runs="$(mktemp -d)"
+cleanup() {
+  docker rm -f "$project-camera" >/dev/null 2>&1 || true
+  docker volume rm "$volume" >/dev/null 2>&1 || true
+  "${stack[@]}" down --volumes >/dev/null
+  rmdir "$test_runs"
+}
+trap cleanup EXIT
+"${stack[@]}" up -d --build --wait wrist-dp
+"${stack[@]}" build executor
+"${stack[@]}" run --rm --no-deps -v "$test_runs:/runs:ro" -v "$PWD/tests:/tests:ro" \
+  --entrypoint python executor -m unittest discover -s /tests -v
+docker run --rm --network none -v "$PWD/tests:/tests:ro" --entrypoint python kata-executor:v1 /tests/zenoh_loopback.py
+docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=1g,mode=1777 "$volume" >/dev/null
+docker run --rm -d --name "$project-camera" --network none -e PYTHONPATH=/app \
+  -v "$volume:/dev/shm" -v "$PWD/tests:/tests:ro" -v "$PWD/assets/reference:/fixtures:ro" \
+  --entrypoint python kata-camera-d435:aa85055d1e4a /tests/camera_ring.py publish >/dev/null
+"${stack[@]}" run --rm --no-deps -v "$test_runs:/runs:ro" -v "$PWD/tests:/tests:ro" -v "$volume:/dev/shm" \
+  --entrypoint python executor /tests/camera_ring.py check
