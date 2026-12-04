@@ -5,7 +5,6 @@ import time
 import numpy as np
 from policies.dp3.shared_memory import SharedMemoryFrameStore, FrameSequenceUnavailable
 from policies.common.shared_memory import SharedMemoryRgbReader
-from kaina_policy.integrations.table_alignment import TableInputAlignment
 from kaina_policy.foreground_pointcloud import rigid_matrix
 
 
@@ -73,6 +72,7 @@ class LiveCameras:
         raise ValueError('Live D435 RGB-D unavailable: '+str(last))
 
     def calibrate(self, metadata):
+        from kaina_policy.integrations.table_alignment import TableInputAlignment
         alignment = TableInputAlignment({'capture_seconds':self.config['calibration_seconds']})
         stopping = threading.Event(); errors=[]
         def pump():
@@ -95,6 +95,7 @@ class LiveCameras:
             stopping.set();worker.join(timeout=1)
 
     def validate_calibration(self, calibration, frames):
+        from kaina_policy.integrations.table_alignment import TableInputAlignment
         TableInputAlignment.validate_live(calibration)
         if calibration.get('robot_root_frame')!='R_shoulder_pitch_v4.0' or calibration['camera']!='d435':
             raise ValueError('Calibration must use the native v4 root and D435')

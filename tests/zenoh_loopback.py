@@ -1,74 +1,77 @@
-"""Exercise the live PC wire contract inside a container with --network none."""
+"""The real robot-io segment worker against a UDP/CDR PC inside --network none."""
+import fcntl
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
 import time
-from threading import Event
+from unittest.mock import patch
+from uuid import uuid4
 
 import numpy as np
 import zenoh
 
-from kata.detection import RunSignal
+from kata.robot_io import RobotIO
 from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
-from kaina_policy.integrations.zenoh import KAINA_JOINT_STATE_NAMES, Ros2CdrZenohAdapter
-from policies.reference_replay.execution import CommandStream
+from kaina_policy.integrations.zenoh import KAINA_JOINT_STATE_NAMES
 
 
 def main():
-    with open("/kata/library/profiles/sadocupyakan-v2.json") as file:
-        config = json.load(file)
+    config = json.loads(Path("/kata/library/profiles/sadocupyakan-v2.json").read_text())
     endpoint = "udp/127.0.0.1:17447?rel=0"
+    config["zenoh"]["endpoint"] = endpoint
     net = {"mode":"router","listen":{"endpoints":[endpoint]},
            "scouting":{"multicast":{"enabled":False},"gossip":{"enabled":False}}}
-    settings = {**config["zenoh"], "allow_command_publish":True, "endpoint":endpoint}
     codec = Ros2CdrCodec()
-    command_count = 50
-    received_all = Event()
-    targets, arrival_times = [], []
-
-    def on_command(sample):
+    times, targets = [], []
+    q = np.linspace(-.09,.09,38)
+    def received(sample):
         targets.append(codec.deserialize_command(sample.payload.to_bytes())["targets"])
-        arrival_times.append(time.monotonic())
-        if len(targets) == command_count:
-            received_all.set()
-
-    positions = np.linspace(-.09,.09,38).tolist()
-    with zenoh.open(zenoh.Config.from_json5(json.dumps(net))) as pc:
-        sub = pc.declare_subscriber(settings["policy_command_key"], on_command)
-        transport = Ros2CdrZenohAdapter(settings, lambda _: None)
+        times.append(time.monotonic())
+    with TemporaryDirectory() as directory, zenoh.open(zenoh.Config.from_json5(json.dumps(net))) as pc:
+        base = Path(directory)
+        profile = base / "profile.json"
+        profile.write_text(json.dumps(config))
+        rid = str(uuid4())
+        (base / rid).mkdir()
+        sub = pc.declare_subscriber(config["zenoh"]["policy_command_key"], received)
+        done = Event()
+        def send_feedback():
+            while not done.wait(.012):
+                feedback = codec.serialize_joint_state(KAINA_JOINT_STATE_NAMES, q.tolist())
+                pc.put(config["zenoh"]["joint_state_key"], feedback)
+        sender = Thread(target=send_feedback)
+        sender.start()
+        io = RobotIO()
         try:
-            transport.start()
-            deadline = time.monotonic() + 6
-            while not transport.latest_joint_state():
-                if time.monotonic() > deadline:
-                    raise TimeoutError("No joint feedback from simulated PC")
-                data = codec.serialize_joint_state(KAINA_JOINT_STATE_NAMES, positions)
-                pc.put(settings["joint_state_key"], data)
-                time.sleep(.02)
-            stop = RunSignal()
-            stream = CommandStream(transport, config["execution"], stop)
-            period = 1 / config["execution"]["command_hz"]
-            origin = time.monotonic()
-            for tick in range(command_count):
-                due = origin + tick * period
-                time.sleep(max(0., due - time.monotonic()))
-                pc.put(settings["joint_state_key"], codec.serialize_joint_state(KAINA_JOINT_STATE_NAMES, positions))
-                np.testing.assert_allclose(stream.send(np.array(positions), due), positions)
-            assert received_all.wait(2), f"Only {len(targets)} commands received"
-            stop.set()
-            try:
-                stream.send(np.array(positions), time.monotonic())
-            except InterruptedError:
-                pass
-            else:
-                raise AssertionError("Published after stop")
-            time.sleep(2 * period)
-            assert len(targets) == command_count
-            np.testing.assert_allclose(targets, np.tile(positions, (command_count, 1)))
-            gaps = np.diff(arrival_times) * 1000
-            print(f"Zenoh UDP loopback: {command_count} commands, 38 axes, "
-                  f"median interval {np.median(gaps):.2f} ms, max {gaps.max():.2f} ms, "
-                  "zero additional commands after stop")
+            with (base/rid/"owner.lock").open("a") as owner, patch("kata.modules.RUNS",base), \
+                 patch("kata.robot_io.profile_path",return_value=profile):
+                fcntl.flock(owner,fcntl.LOCK_EX)
+                job = dict(run_id=rid, mode="live", step=1, profile="test", seed=q.tolist())
+                job.update(io.handle("open", job))
+                segment = dict(job, segment_id=str(uuid4()), label="loopback",
+                               times=[0., 1.], commands=[q.tolist(),(q + .02).tolist()])
+                io.handle("segment", segment)
+                # The client makes no calls while the worker interpolates, publishes and then holds.
+                time.sleep(1.15)
+                ack = io.handle("state", segment)
+                assert ack["done"] and ack["elapsed"] == 1., ack
+                np.testing.assert_allclose(ack["command"], q + .02)
+                io.handle("cancel", job)
+                time.sleep(.06)
+                count = len(times)
+                time.sleep(.1)
+                assert len(times) == count and count >= 51, count
+                np.testing.assert_allclose(targets[0], q)
+                np.testing.assert_allclose(targets[-1], q + .02)
+                gaps = 1000*np.diff(times)
+                assert 18 < np.median(gaps) < 22, gaps
+                print(f"Robot I/O UDP/CDR loopback: {count} messages, median {np.median(gaps):.2f} ms, "
+                      f"max {gaps.max():.2f} ms, 0 additional messages after stop")
         finally:
-            transport.close()
+            io.close()
+            done.set()
+            sender.join()
             sub.undeclare()
 
 

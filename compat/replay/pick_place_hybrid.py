@@ -358,7 +358,7 @@ def plan(config, reference, frame, output, source, *, handover_frame=None, detec
     cup = is_cupmovev3(config)
     protected = None
     try:
-        if source['kind'] == 'bundled_smoke':
+        if source['kind'] == 'bundled_smoke' and detection is None:
             current = {name: pose.copy() for name, pose in reference.anchors.items()}
             right, left, destination = cupmovev3.ANCHORS if cup else ('right', 'left', 'basket')
             current[right][:3, 3] += [.015, -.010, 0.]

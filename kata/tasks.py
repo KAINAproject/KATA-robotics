@@ -1,4 +1,5 @@
 import copy
+import fcntl
 import json
 from pathlib import Path
 from threading import RLock, Thread
@@ -31,11 +32,27 @@ class TaskCatalog:
             task = read(path)
             if task["id"] != path.stem or not task["steps"]:
                 raise ValueError(f"Invalid task: {path.name}")
-            for step in task["steps"]:
-                skill = self.skills[step["skill"]]
-                if skill["executor"] not in {"anchor_replay", "reference_home"} or step["profile"] not in self.profiles:
-                    raise ValueError(f"Unsupported step in {path.name}")
             self.tasks[task["id"]] = task
+        for task in self.tasks.values():
+            self.expand(task["steps"], (task["id"],))
+
+    def expand(self, steps, stack=()):
+        result = []
+        for step in steps:
+            skill = self.skills[step["skill"]]
+            if step["profile"] not in self.profiles:
+                raise ValueError("Unknown skill profile")
+            if "recipe" in skill:
+                recipe = skill["recipe"]
+                if recipe in stack:
+                    raise ValueError("Recursive skill recipe")
+                nested = [dict(item, profile=step["profile"]) for item in self.tasks[recipe]["steps"]]
+                result.extend(self.expand(nested, (*stack, recipe)))
+            else:
+                if skill["service"] not in {"perception", "trajectory"}:
+                    raise ValueError("Unknown skill service")
+                result.append(step)
+        return result
 
     def steps(self, task_id, action):
         if task_id not in self.tasks or action not in {"start", "home"}:
@@ -43,7 +60,7 @@ class TaskCatalog:
         steps = self.tasks[task_id]["steps"]
         if action == "home":
             return [{"skill": "reference-home-v1", "profile": steps[0]["profile"]}]
-        return steps
+        return self.expand(steps)
 
 
 class TaskRunner:
@@ -62,6 +79,7 @@ class TaskRunner:
         if index.exists():
             self.current = read(runs / str(UUID(read(index)["run_id"])) / "state.json")
             if self.current["state"] in {"running", "stopping"}:
+                (runs / self.current["run_id"] / "cancelled").touch()
                 self.current.update(state="interrupted", message="実行器が再起動しました")
                 self._save()
 
@@ -86,6 +104,10 @@ class TaskRunner:
             if self.worker is not None or self.closed:
                 raise Conflict("実行中の操作があります")
             dest.mkdir(exist_ok=True)
+            snapshots = dest / "profiles"
+            snapshots.mkdir(exist_ok=True)
+            for name in {step["profile"] for step in steps}:
+                write(snapshots / (name + ".json"), read(self.catalog.profiles[name]))
             self.stop = RunSignal()
             self.current = dict(run_id=run_id, task=task_id, action=action, mode=self.mode,
                                 state="running", message="準備中", results=[], started_ns=time.time_ns())
@@ -105,6 +127,9 @@ class TaskRunner:
         terminal = "complete"
         message = "初期姿勢の処理が完了しました" if self.current["action"] == "home" else "再生処理が完了しました"
         problem = None
+        inputs = {}
+        owner = (dest / "owner.lock").open("a")
+        fcntl.flock(owner, fcntl.LOCK_EX)
         try:
             for i, step in enumerate(steps):
                 if self.stop.is_set():
@@ -112,16 +137,28 @@ class TaskRunner:
                 with self.lock:
                     self.current.update(step=i + 1, skill=step["skill"])
                     self._save()
-                result = self.run_step(self.catalog.skills[step["skill"]]["executor"],
+                skill = dict(self.catalog.skills[step["skill"]], args=step.get("args", {}), inputs=inputs.copy())
+                result = self.run_step(skill,
                                        self.catalog.profiles[step["profile"]], self.mode,
                                        dest / f"step-{i + 1}", self.stop, self._progress)
                 with self.lock:
                     self.current["results"].append(result)
+                    inputs.update(result.get("outputs", {}))
         except InterruptedError:
             terminal, message = "stopped", "停止しました"
         except Exception as exc:
             problem = exc
         finally:
+            try:
+                if hasattr(self.run_step, "finish"):
+                    summary = self.run_step.finish(dest, self.mode, problem is not None or self.stop.is_set())
+                    if summary:
+                        with self.lock:
+                            self.current["io"] = summary
+            except Exception as exc:
+                problem = problem or exc
+            finally:
+                owner.close()
             with self.lock:
                 error = None
                 if self.stop.failure is not None:
@@ -145,6 +182,9 @@ class TaskRunner:
                 raise Conflict("実行IDが更新されています")
             if self.worker is not None:
                 self.stop.set()
+                (self.runs / run_id / "cancelled").touch()
+                if hasattr(self.run_step, "cancel"):
+                    self.run_step.cancel(self.runs / run_id, self.mode)
                 self.current.update(state="stopping", message="停止中")
                 self._save()
             return copy.deepcopy(self.current)
@@ -154,5 +194,7 @@ class TaskRunner:
             self.closed = True
             worker = self.worker
             self.stop.set()
+            if worker is not None:
+                (self.runs / self.current["run_id"] / "cancelled").touch()
         if worker is not None:
             worker.join()

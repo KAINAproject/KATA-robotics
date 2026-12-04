@@ -5,10 +5,38 @@ import numpy as np
 
 from kaina_policy.foreground_pointcloud import depth_rays, rigid_matrix
 from kaina_policy.integrations.table_geometry import plane_fit
-from tools.pointcloud_reference_baseline import components
+from scipy import ndimage
 
 
 from kata.detection import NoTarget
+
+
+def components(points, voxel=.006):
+    """Label the unchanged extractor's surviving occupied surface voxels."""
+    points = np.asarray(points)
+    if not len(points):
+        return np.empty(0, np.int32), []
+    grid = np.floor(points.astype(np.float64) / voxel).astype(np.int64)
+    grid -= grid.min(0)
+    shape = grid.max(0) + 1
+    if np.prod(shape.astype(float)) > 12_000_000:
+        raise ValueError('Component grid exceeds the foreground extractor limit')
+    occupied = np.zeros(tuple(shape), bool)
+    occupied[tuple(grid.T)] = True
+    labels, count = ndimage.label(occupied, np.ones((3, 3, 3), bool))
+    point_labels = labels[tuple(grid.T)]
+    unique, first = np.unique(grid, axis=0, return_index=True)
+    voxel_labels = labels[tuple(unique.T)]
+    records = []
+    for label in range(1, count + 1):
+        # Equal weight per occupied voxel rather than per perspective depth pixel.
+        selected = points[first[voxel_labels == label]]
+        bounds = np.quantile(selected, [.02, .98], axis=0)
+        records.append({'label': label, 'points': int((point_labels == label).sum()),
+                        'voxels': len(selected), 'center': bounds.mean(0).tolist(),
+                        'median': np.median(selected, 0).tolist(),
+                        'bounds': bounds.tolist(), 'extent': np.diff(bounds, axis=0)[0].tolist()})
+    return point_labels, records
 
 
 def choose_component(points, predicate, name, *, cap_mask=None):
@@ -112,3 +140,28 @@ def localize(frame, robot_from_d435, settings):
             pose = upright_pose(center, np.r_[axis[1], -axis[0], 0.], normal)
         transforms[side], quality[side] = pose, record
     return transforms, quality
+
+
+def localize_cup(frame, robot_from_d435, settings, *, handover=False):
+    xyz, hsv, workspace, above, plane = tabletop_pixels(frame, robot_from_d435, settings)
+    normal = np.asarray(plane['normal'])
+    x, y = settings['table_anchor_xy_m']
+    z = -(normal[0] * x + normal[1] * y + plane['plane_offset']) / normal[2]
+    table = upright_pose(np.array([x, y, z]), np.array([1., 0., 0.]), normal)
+    region = 'handover_object_y_m' if handover else 'right_object_y_m'
+    y_min, y_max = settings[region]
+    min_height, max_height = settings['cup_height_m']
+    mask = (workspace & (xyz[..., 1] >= y_min) & (xyz[..., 1] <= y_max)
+            & (above > min_height) & (above < max_height) & (hsv[..., 2] < 110))
+    diameter_min, diameter_max = settings['cup_diameter_m']
+
+    def is_cup(row):
+        width, depth, height = row['extent']
+        return (row['voxels'] >= 240 and diameter_min < max(width, depth) < diameter_max
+                and min(width, depth) > .65 * max(width, depth) and height > .024)
+
+    label = 'cup between the hands' if handover else 'cup on the right'
+    _, cup = choose_component(xyz[mask], is_cup, label)
+    pose = upright_pose(np.asarray(cup['center']), np.array([1., 0., 0.]), normal)
+    name = 'handover_cup' if handover else 'right_cup'
+    return {name: pose, 'table': table}, {name: cup, 'table_plane': plane}

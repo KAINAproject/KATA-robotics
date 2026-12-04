@@ -7,7 +7,7 @@ import numpy as np
 from kaina_policy.foreground_pointcloud import rigid_matrix
 from tools.pointcloud_reference_baseline import dump, smoothstep
 from .pick_place_phases import PHASES, SIDES, interpolate_pose
-from .pick_place_vision import choose_component, tabletop_pixels, upright_pose
+from .pick_place_vision import localize_cup as localize
 from .pinocchio_ik import ARM_INDICES, IKError
 
 
@@ -37,31 +37,6 @@ def refresh_frame(phases, rejoin_frames, *, frame=None):
     if type(after_right_place) is not int or not phases[1].hold_until < after_right_place < phases[2].handoff:
         raise ValueError('CupMovev3 recording lacks time to observe the cup between hands')
     return after_right_place
-
-
-def localize(frame, robot_from_d435, settings, *, handover=False):
-    xyz, hsv, workspace, above, plane = tabletop_pixels(frame, robot_from_d435, settings)
-    normal = np.asarray(plane['normal'])
-    x, y = settings['table_anchor_xy_m']
-    z = -(normal[0] * x + normal[1] * y + plane['plane_offset']) / normal[2]
-    table = upright_pose(np.array([x, y, z]), np.array([1., 0., 0.]), normal)
-    region = 'handover_object_y_m' if handover else 'right_object_y_m'
-    y_min, y_max = settings[region]
-    min_height, max_height = settings['cup_height_m']
-    mask = (workspace & (xyz[..., 1] >= y_min) & (xyz[..., 1] <= y_max)
-            & (above > min_height) & (above < max_height) & (hsv[..., 2] < 110))
-    diameter_min, diameter_max = settings['cup_diameter_m']
-
-    def is_cup(row):
-        width, depth, height = row['extent']
-        return (row['voxels'] >= 240 and diameter_min < max(width, depth) < diameter_max
-                and min(width, depth) > .65 * max(width, depth) and height > .024)
-
-    label = 'cup between the hands' if handover else 'cup on the right'
-    _, cup = choose_component(xyz[mask], is_cup, label)
-    pose = upright_pose(np.asarray(cup['center']), np.array([1., 0., 0.]), normal)
-    name = 'handover_cup' if handover else 'right_cup'
-    return {name: pose, 'table': table}, {name: cup, 'table_plane': plane}
 
 
 def warp(poses, phases, recorded, current, first_observation, *, right_end=None):

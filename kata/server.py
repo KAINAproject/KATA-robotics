@@ -1,4 +1,4 @@
-"""Internal task execution API. Only this service can open the robot command transport."""
+"""Phone-facing task orchestration API."""
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import signal
 from threading import Thread
 
-from .anchor import run_step
+from .dispatch import SkillDispatcher
 from .tasks import Conflict, TaskRunner
 
 
@@ -58,7 +58,7 @@ def main():
     runs.mkdir(exist_ok=True, parents=True)
     with (runs / ".executor.lock").open("a") as owner:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        runner = TaskRunner(Path("/kata/library"), runs, os.environ["KATA_MODE"], run_step)
+        runner = TaskRunner(Path("/kata/library"), runs, os.environ["KATA_MODE"], SkillDispatcher())
         with ThreadingHTTPServer(("0.0.0.0", 8080), handler(runner)) as server:
             def shutdown(*args):
                 runner.stop.set()

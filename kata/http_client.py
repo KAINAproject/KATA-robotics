@@ -1,4 +1,5 @@
 """Direct JSON requests between KATA services on the module network."""
+from .detection import ObservationUnavailable, TargetNotDetected
 from http.client import HTTPConnection, HTTPException
 import json
 from urllib.parse import urlsplit
@@ -18,7 +19,22 @@ def request_json(method, url, payload=None, timeout=5):
         response = connection.getresponse()
         data = response.read()
         if not 200 <= response.status < 300:
+            try:
+                detail = json.loads(data).get("error")
+            except (ValueError, AttributeError):
+                detail = None
+            if isinstance(detail, dict):
+                code = detail.get("code")
+                if code == "target_not_detected":
+                    raise TargetNotDetected(detail["source"], detail["attempts"])
+                if code == "observation_unavailable":
+                    raise ObservationUnavailable(detail["message"])
+                if code == "stopped":
+                    raise InterruptedError(detail["message"])
+                raise RuntimeError(f"{endpoint.hostname}: {detail.get('message', code)}")
             raise RuntimeError(f"{method} {url} returned HTTP {response.status}: {data.decode(errors='replace')}")
+    except InterruptedError:
+        raise
     except (HTTPException, OSError) as exc:
         raise RuntimeError(f"{method} {url} failed: {exc}") from exc
     finally:

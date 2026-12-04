@@ -5,16 +5,20 @@ from threading import Event, Lock
 
 class RunSignal(Event):
     """Wake the command loop immediately, preserving the cause of a worker fault."""
-    def __init__(self):
+    def __init__(self, on_failure=None):
         super().__init__()
+        self.on_failure = on_failure
         self._cause_lock = Lock()
         self.failure = None
 
     def fail(self, error):
         with self._cause_lock:
-            if not self.is_set():
-                self.failure = error
-                self.set()
+            if self.is_set():
+                return
+            self.failure = error
+            self.set()
+        if self.on_failure:
+            self.on_failure()
 
 
 class NoTarget(ValueError):

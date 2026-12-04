@@ -10,7 +10,7 @@ import time
 
 import numpy as np
 
-from kaina_policy.integrations.wrist_cameras import RING_SLOTS
+from kata.observations import recent_wrist_frames
 from kata.http_client import request_json
 from tools.pointcloud_reference_baseline import dump, read, smoothstep
 from . import cupmovev3
@@ -48,31 +48,6 @@ class WristClient:
                 REFINEMENT_SCHEMA, self.digest, self.seed):
             raise ValueError('Wrist DP response contract or checkpoint changed')
         return response
-
-
-def recent_wrist_frames(camera_config, side, after_ns, *, limit=8):
-    settings = camera_config['wrist']
-    serial = settings[f'{side}_serial']
-    directory = Path('/dev/shm') / f'kaina-wrist-{serial}'
-    head = read(directory / 'latest.json')
-    latest = head['frame_number']
-    frames = []
-    for sequence in range(latest, max(0, latest - limit), -1):
-        try:
-            metadata, jpeg = (directory / f'{sequence % RING_SLOTS:02d}.frame').read_bytes().split(b'\n', 1)
-            frame = json.loads(metadata)
-        except (FileNotFoundError, ValueError):
-            break  # A writer restart may leave part of the prior ring unavailable.
-        if (frame['session_id'] != head['session_id'] or frame['frame_number'] != sequence
-                or frame['camera_name'] != f'wrist_{side}' or frame['serial'] != serial
-                or any(frame.get(key) != settings[key] for key in ('width', 'height', 'rotation_degrees'))
-                or not jpeg.startswith(b'\xff\xd8')):
-            break
-        timestamp = frame['monotonic_ns']
-        if timestamp < after_ns or not 0 <= time.monotonic_ns() - timestamp <= camera_config['max_age_ms'] * 10**6:
-            break
-        frames.append((frame, jpeg))
-    return frames
 
 
 def wrist_history(camera_config, side, after_ns, stop, *, single=False):
@@ -134,6 +109,8 @@ def refine_phase(solver, commands, nominal, recorded_joints, phase, measured, re
 
 
 def play_segment(send, phase, commands, times, settings, settle=0., *, phase_windows=(), until=None):
+    if hasattr(send, "segment"):
+        return send.segment(phase, commands, times, settle=settle, until=until)
     start = time.monotonic()
     first = times[0]
     times = times - first

@@ -1,9 +1,5 @@
-FROM kata-base-replay:d3d92d92b8df
-WORKDIR /app
-ENV PYTHONPATH=/kata:/app:/app/tools PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-COPY compat/replay/ /app/policies/reference_replay/
-COPY vendor/kaina_policy/integrations/wrist_cameras.py /app/kaina_policy/integrations/wrist_cameras.py
-COPY kata /kata/kata
-COPY library /kata/library
+FROM python:3.12-slim
+WORKDIR /kata
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY kata/__init__.py kata/server.py kata/tasks.py kata/dispatch.py kata/modules.py kata/http_client.py kata/detection.py /kata/kata/
 ENTRYPOINT ["python", "-m", "kata.server"]
-CMD []

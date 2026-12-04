@@ -1,56 +1,79 @@
 name: kata
+x-module: &module
+  pull_policy: never
+  init: true
+  user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+  environment: {KATA_MODE: recorded}
+  networks: [modules]
+  healthcheck: &health
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+    interval: 5s
+    timeout: 3s
+    start_period: 90s
+    retries: 6
 services:
-  wrist-dp:
-    image: kata-wrist-dp:v1
-    build:
-      context: .
-      dockerfile: docker/wrist.Dockerfile
-    pull_policy: never
+  perception:
+    <<: *module
+    image: kata-perception:v2
+    build: {context: ., dockerfile: docker/perception.Dockerfile}
     runtime: nvidia
-    init: true
-    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    volumes:
+      - ./assets/reference:/reference:ro
+      - ./library:/kata/library:ro
+      - ${KATA_RUNS_DIR:-./runs}:/runs
+  wrist-dp:
+    <<: *module
+    image: kata-wrist-dp:v2
+    build: {context: ., dockerfile: docker/wrist.Dockerfile}
+    runtime: nvidia
+    depends_on:
+      perception: {condition: service_healthy}
     volumes:
       - ./assets/reference:/reference:ro
       - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
       - ./assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro
-    networks: [modules]
     healthcheck:
+      <<: *health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
-      start_period: 90s
-      interval: 5s
-      timeout: 3s
-      retries: 5
-  executor:
-    image: kata-executor:v1
-    build:
-      context: .
-      dockerfile: docker/executor.Dockerfile
-    pull_policy: never
-    init: true
-    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
-    environment:
-      KATA_MODE: recorded
-      NO_PROXY: "*"
+  robot-io:
+    <<: *module
+    image: kata-robot-io:v2
+    build: {context: ., dockerfile: docker/robot-io.Dockerfile}
+    volumes:
+      - ${KATA_RUNS_DIR:-./runs}:/runs
+  trajectory:
+    <<: *module
+    image: kata-trajectory:v2
+    build: {context: ., dockerfile: docker/trajectory.Dockerfile}
     volumes:
       - ./assets/reference:/app/deployments/anchorreplay_sadocupyakan_v2:ro
       - ./library:/kata/library:ro
-      - ./runs:/runs
-    networks: [modules]
+      - ${KATA_RUNS_DIR:-./runs}:/runs
     depends_on:
+      robot-io: {condition: service_healthy}
       wrist-dp: {condition: service_healthy}
+  executor:
+    <<: *module
+    image: kata-executor:v2
+    build: {context: ., dockerfile: docker/executor.Dockerfile}
+    volumes:
+      - ./library:/kata/library:ro
+      - ${KATA_RUNS_DIR:-./runs}:/runs
+    depends_on:
+      trajectory: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=2).close()"]
     stop_grace_period: 25s
   web:
     image: kata-web:v1
-    build:
-      context: .
-      dockerfile: docker/web.Dockerfile
+    build: {context: ., dockerfile: docker/web.Dockerfile}
     pull_policy: never
     init: true
-    ports:
-      - "${KATA_WEB_IP:-127.0.0.1}:${KATA_WEB_PORT:-18991}:8080"
+    ports: ["${KATA_WEB_IP:-127.0.0.1}:${KATA_WEB_PORT:-18991}:8080"]
     networks: [phone, modules]
-    depends_on: [executor]
+    depends_on:
+      executor: {condition: service_healthy}
 networks:
-  modules:
-    internal: true
+  modules: {internal: true}
   phone: {}

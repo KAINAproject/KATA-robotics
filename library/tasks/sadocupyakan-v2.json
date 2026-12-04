@@ -1,5 +1,67 @@
 {
   "id": "sadocupyakan-v2",
   "name": "カップとやかん",
-  "steps": [{"skill": "anchor-replay-v1", "profile": "sadocupyakan-v2"}]
+  "steps": [
+    {
+      "skill": "observe-anchor",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "region": "right"
+      }
+    },
+    {
+      "skill": "plan-reference",
+      "profile": "sadocupyakan-v2"
+    },
+    {
+      "skill": "verify-anchor",
+      "profile": "sadocupyakan-v2"
+    },
+    {
+      "skill": "reference-home-v1",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "phase": "start"
+      }
+    },
+    {
+      "skill": "verify-anchor",
+      "profile": "sadocupyakan-v2"
+    },
+    {
+      "skill": "replay-anchored",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "right"
+      }
+    },
+    {
+      "skill": "replay-reference",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "segment": "kettle"
+      }
+    },
+    {
+      "skill": "observe-anchor",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "region": "handover"
+      }
+    },
+    {
+      "skill": "replay-anchored",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "left"
+      }
+    },
+    {
+      "skill": "reference-home-v1",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "phase": "return"
+      }
+    }
+  ]
 }

@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256 as image_digest
 import json
+import zlib
+from kata.modules import call
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -20,9 +22,9 @@ import torch
 from policies.common.http_server import serve
 from policies.common.training_contract import sha256
 from policies.wrist_dp.cupmovev3_umi_servo import (
-    CAMERAS, HISTORY, INFERENCE_SEED, SCHEMA, encode_masks, load_servo, load_umi_encoder, predict_encoded,
+    CAMERAS, HISTORY, IMAGE_SIZE, INFERENCE_SEED, SCHEMA, encode_masks, load_servo, load_umi_encoder, predict_encoded,
 )
-from training.wrist_dp.cache_cupmovev3_umi_servo import ENCODER, CupMasks, check_assets
+from training.wrist_dp.cache_cupmovev3_umi_servo import ENCODER
 
 
 NAME = 'wrist_umi_visual_servo_dp'
@@ -38,11 +40,9 @@ class CupMoveUmiService:
         checkpoint = bundle / 'umi.pt'
         if manifest['task'] != 'cupmovev3' or manifest['schema'] != SCHEMA or sha256(checkpoint) != manifest['policy_sha256']:
             raise ValueError('CupMovev3 UMI checkpoint does not match its deployment manifest')
-        self.masks = CupMasks()
-        assets = check_assets(self.masks)
-        if (assets['umi_checkpoint'], assets['yolo_detector'], assets['wrist_calibration']) != (
-                manifest['encoder_sha256'], manifest['detector_sha256'], manifest['camera_sha256']):
-            raise ValueError('UMI encoder, detector or camera calibration changed')
+        if sha256(ENCODER / "policy.pt") != manifest["encoder_sha256"]:
+            raise ValueError("UMI encoder digest differs")
+        self.mask_identity = {k:manifest[k] for k in ("detector_sha256","camera_sha256")}
         self.policy, record = load_servo(checkpoint)
         if not record['use_proprioception'] or self.policy.finger_input is not manifest.get('finger_input', True):
             raise ValueError('The deployed UMI feedback contract differs from its manifest')
@@ -50,8 +50,8 @@ class CupMoveUmiService:
         self.cache = OrderedDict()
         self.lock = Lock()
         self.identity = dict(name=NAME, task='cupmovev3', schema=SCHEMA, action_steps=1, seed=INFERENCE_SEED, requires_visible_cup=True,
-                             checkpoint_sha256=manifest['policy_sha256'], detector_sha256=assets['yolo_detector'],
-                             encoder_sha256=assets['umi_checkpoint'], input_cameras=CAMERAS, history_steps=HISTORY,
+                             checkpoint_sha256=manifest['policy_sha256'], detector_sha256=manifest['detector_sha256'],
+                             encoder_sha256=manifest['encoder_sha256'], input_cameras=CAMERAS, history_steps=HISTORY,
                              finger_input=self.policy.finger_input)
         # Warmup and HTTP requests share the same CUDA thread and its cuDNN caches.
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='cupmovev3-umi')
@@ -86,14 +86,18 @@ class CupMoveUmiService:
                 if not session or type(sequence) is not int or sequence < 1:
                     raise ValueError(f'Invalid {name} frame identity')
                 try:
-                    jpeg = base64.b64decode(frame.get('jpeg_b64'), validate=True)
-                except (TypeError, ValueError, binascii.Error) as exc:
-                    raise ValueError(f'Invalid {name} JPEG') from exc
-                if not jpeg.startswith(b'\xff\xd8'):
-                    raise ValueError(f'Expected original {name} JPEG bytes')
+                    encoded = base64.b64decode(frame['mask_b64'], validate=True)
+                    decoder = zlib.decompressobj()
+                    plane_size = IMAGE_SIZE ** 2 // 8
+                    data = decoder.decompress(encoded, plane_size * 2 + 1)
+                    if len(data) != plane_size * 2 or not decoder.eof or decoder.unused_data:
+                        raise ValueError("Invalid packed mask length")
+                    planes = np.frombuffer(data, dtype=np.uint8).reshape(2, plane_size)
+                except (KeyError, TypeError, ValueError, zlib.error, binascii.Error) as exc:
+                    raise ValueError(f'Invalid {name} cup/hand masks') from exc
                 stamps.append(stamp)
-                triple.append(jpeg)
-                keys.append((str(session), sequence, stamp, image_digest(jpeg).digest()))
+                triple.append(planes)
+                keys.append((str(session), sequence, stamp, image_digest(data).digest()))
             if any(type(stamp) is not int or stamp <= 0 for stamp in stamps) or max(stamps) - min(stamps) > SPAN_NS:
                 raise ValueError('Camera and measured joint timestamps span more than 50 ms')
             ticks.append(stamps[0])
@@ -127,6 +131,11 @@ class CupMoveUmiService:
         side = context.get('side')
         if side not in SIDES:
             raise ValueError('Expected right or left active hand')
+        # Accept recorded/raw clients through the same independent detector.
+        if 'detector_sha256' not in observation:
+            observation = call("perception", "masks", observation)
+        if any(observation.get(k) != v for k,v in self.mask_identity.items()):
+            raise ValueError("Perception detector or calibration differs from UMI")
         triples, identities, palms, fingers = self.decode_history(observation, finger_input=self.policy.finger_input)
         features, visibility, hits = [], [], 0
         with self.lock:
@@ -134,9 +143,9 @@ class CupMoveUmiService:
                 if key in self.cache:
                     hits += 1
                 else:
-                    packed, pixels = self.masks.process([triple])
+                    packed = np.asarray(triple, dtype=np.uint8)[None]
                     encoded = encode_masks(self.visual, self.config, packed)[0]
-                    self.cache[key] = (encoded, (pixels[0, :, 0] > 0).tolist())
+                    self.cache[key] = (encoded, np.any(packed[0, :, 0], axis=1).tolist())
                 self.cache.move_to_end(key)
                 encoded, visible = self.cache[key]
                 features.append(encoded)

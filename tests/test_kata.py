@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from kata.anchor import capture_cup
+from kata.scene import capture_cup
 from kata.detection import NoTarget, ObservationUnavailable, RunSignal, TargetNotDetected, find_target
 from kata.journal import CommandJournal
 from kata.tasks import Conflict, TaskRunner
@@ -41,7 +41,7 @@ class DetectionTests(unittest.TestCase):
                 return {"monotonic_ns": stamps[-1], "session_id": 7}
         def missing(*args, **kwargs):
             choose_component(np.empty((0, 3)), lambda _: True, "cup")
-        with patch("kata.anchor.cupmovev3.localize", side_effect=missing):
+        with patch("kata.scene.localize_cup", side_effect=missing):
             with self.assertRaises(TargetNotDetected) as caught:
                 capture_cup({"detection_attempts":3,"planning":{}}, Camera(), None, stop, 0, session=7)
         self.assertEqual(stamps, [1, 2, 3])
@@ -72,21 +72,21 @@ class RunnerTests(unittest.TestCase):
     def test_json_task_runs_two_registered_skills_in_order(self):
         calls = []
         def step(executor, profile, mode, path, stop, progress):
-            calls.append((executor, profile.stem, path.name))
+            calls.append((executor["operation"], profile.stem, path.name))
             return {"executor": executor}
         with TemporaryDirectory() as place:
             root = Path(place)
             library = copytree(LIBRARY, root / "library")
             task = {"id":"ordered", "name":"順序の確認", "steps":[
                 {"skill":"reference-home-v1","profile":"sadocupyakan-v2"},
-                {"skill":"anchor-replay-v1","profile":"sadocupyakan-v2"}]}
+                {"skill":"replay-reference","profile":"sadocupyakan-v2"}]}
             (library / "tasks/ordered.json").write_text(json.dumps(task))
             runner = TaskRunner(library, root / "runs", "recorded", step)
             runner.start("ordered", "start", str(uuid4()))
             state = wait_terminal(runner)
             self.assertEqual(state["state"], "complete")
-            self.assertEqual(calls, [("reference_home","sadocupyakan-v2","step-1"),
-                                     ("anchor_replay","sadocupyakan-v2","step-2")])
+            self.assertEqual(calls, [("home","sadocupyakan-v2","step-1"),
+                                     ("reference","sadocupyakan-v2","step-2")])
 
     def test_double_start_stop_and_idempotent_replay(self):
         started = Event()

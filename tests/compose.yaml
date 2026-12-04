@@ -1,0 +1,9 @@
+services:
+  perception:
+    volumes:
+      - test-frames:/dev/shm
+volumes:
+  test-frames:
+    name: ${KATA_TEST_FRAMES:?set the test volume}
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=1g,mode=1777"}

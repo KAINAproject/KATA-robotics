@@ -11,6 +11,7 @@ def publish_table():
     import numpy as np
     from PIL import Image
     from shared_memory import SharedMemoryFrameStore
+    from kaina_policy.integrations.wrist_cameras import _publish_frame, DEFAULT_SERIALS
 
     width, height = 1280, 720
     intrinsics = dict(width=width, height=height, fx=680, fy=680, ppx=width / 2, ppy=height / 2)
@@ -25,40 +26,58 @@ def publish_table():
     color = BytesIO()
     Image.new("RGB", (width, height), (200, 200, 200)).save(color, format="JPEG")
     store = SharedMemoryFrameStore("kaina_d435_frames", width * height, create=True, ring_slots=16)
+    gemini = SharedMemoryFrameStore("kaina_gemini336_frames", width * height, create=True, ring_slots=16)
+    empty = BytesIO()
+    Image.new("RGB",(width,height)).save(empty, format="JPEG")
+    blank = empty.getvalue()
+    dirs = {side:Path("/dev/shm") / ("kaina-wrist-" + serial) for side,serial in DEFAULT_SERIALS.items()}
+    for directory in dirs.values():
+        directory.mkdir(exist_ok=True)
+    number = 0
     try:
         while True:
-            store.write(np.empty((0, 3), np.float32), color.getvalue(), depth, calibration, width, height)
+            number += 1
+            tick, stamp = time.monotonic_ns(), time.time_ns()
+            metadata = dict(width=width, height=height, rotation_degrees=180, frame_number=number,
+                            session_id="synthetic-wrist", monotonic_ns=tick, timestamp_ns=stamp)
+            for side,serial in DEFAULT_SERIALS.items():
+                _publish_frame(dirs[side], dict(metadata, serial=serial, camera_name="wrist_"+side,data=blank))
+            points = np.empty((0,3),np.float32)
+            store.write(points, color.getvalue(), depth, calibration, width, height,
+                        host_monotonic_ns=tick, host_timestamp_ns=stamp)
+            gemini.write(points, blank, depth, dict(calibration, source="gemini336",
+                         point_cloud_frame="gemini336_color_optical_frame"), width, height,
+                         host_monotonic_ns=tick, host_timestamp_ns=stamp)
             time.sleep(1 / 30)
     finally:
         store.close(unlink=True)
+        gemini.close(unlink=True)
 
 
 def check_live_acquisition():
+    import fcntl
     from pathlib import Path
-    from tempfile import TemporaryDirectory
-    from unittest.mock import patch
     from uuid import uuid4
+    from kata.detection import TargetNotDetected
+    from kata.perception import Perception
 
-    from kata.anchor import run_step
-    from kata.tasks import TaskRunner
-    from kaina_policy.integrations.zenoh import Ros2CdrZenohAdapter
-
-    with TemporaryDirectory() as output, patch.object(Ros2CdrZenohAdapter, "start") as connect:
-        runner = TaskRunner(Path("/kata/library"), Path(output), "live", run_step)
+    rid = str(uuid4())
+    root = Path("/runs") / rid
+    root.mkdir()
+    from shutil import copytree
+    copytree("/kata/library/profiles", root / "profiles")
+    job = dict(run_id=rid, step=1, mode="live", profile="sadocupyakan-v2",
+              operation="observe", args={"region":"right"}, inputs={})
+    with (root / "owner.lock").open("a") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX)
         try:
-            runner.start("sadocupyakan-v2", "start", str(uuid4()))
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
-                run = runner.status()["run"]
-                if run["state"] != "running":
-                    break
-                time.sleep(.02)
-            assert run["state"] == "error", run
-            assert run["error"] == dict(code="target_not_detected", source="D435", attempts=3), run
-            connect.assert_not_called()
-            print("D435 camera ring: live task stopped after 3 fresh empty-table RGB-D frames before opening Zenoh")
-        finally:
-            runner.close()
+            Perception().handle("skill", job)
+        except TargetNotDetected as error:
+            assert (error.source, error.attempts) == ("D435", 3)
+        else:
+            raise AssertionError("Accepted an empty tabletop")
+        assert not (root / "io-session").exists()
+    print("D435: 3 distinct synthetic empty-table frames, target_not_detected before I/O")
 
 
 if __name__ == "__main__":

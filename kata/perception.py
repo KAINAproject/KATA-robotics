@@ -1,0 +1,159 @@
+"""D435 scene localization and cup/hand segmentation for all three UMI camera views."""
+import base64
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from hashlib import sha256
+import json
+from pathlib import Path
+from threading import Lock
+import time
+from zipfile import ZipFile
+import zlib
+
+import numpy as np
+from kaina_policy.integrations.table_geometry import rotation_from_camera
+from policies.reference_replay.live import LiveCameras
+from .scene import capture_cup
+from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
+from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
+from .detection import ObservationUnavailable
+from .modules import MODE, call, profile_path, read, serve, step_dir, watching, write
+from .observations import UmiObservationReader
+
+ASSETS = Path("/reference")
+
+
+class Perception:
+    name = "perception"
+
+    def __init__(self):
+        self.masks = CupMasks()
+        self.gpu_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cup-masks")
+        self.cache = OrderedDict()
+        self.history_lock = Lock()
+        self.reader = self.reader_run = None
+        root = self.masks.assets
+        manifest = read(root / "refinement.json")
+        self.identity = {k:sha256((root / path).read_bytes()).hexdigest() for k, path in
+                         (("detector_sha256","cup_hand/weights/best.pt"), ("camera_sha256","camera.json"))}
+        if any(manifest[k] != v for k, v in self.identity.items()):
+            raise ValueError("Detector or wrist calibration differs from deployment")
+
+    def mask_frame(self, images, sources):
+        key = tuple((meta["session_id"], meta["sequence"], meta["monotonic_ns"], sha256(image).digest())
+                    for meta, image in zip(sources, images, strict=True))
+        masks = self.gpu_worker.submit(self.packed_masks, key, images).result()
+        return {name:dict(meta, mask_b64=mask) for name, meta, mask in zip(CAMERAS, sources, masks, strict=True)}
+
+    def packed_masks(self, key, images):
+        if key not in self.cache:
+            packed, _ = self.masks.process([images])
+            self.cache[key] = [base64.b64encode(zlib.compress(plane.tobytes(), 1)).decode() for plane in packed[0]]
+        self.cache.move_to_end(key)
+        while len(self.cache) > 8:
+            self.cache.popitem(last=False)
+        return self.cache[key]
+
+    def close(self):
+        self.gpu_worker.shutdown()
+        if self.reader:
+            self.reader.close()
+
+    def mask_observation(self, observation):
+        history = []
+        for row in observation["history"]:
+            metas = [dict(row["cameras"][name]) for name in CAMERAS]
+            images = [base64.b64decode(meta.pop("jpeg_b64"), validate=True) for meta in metas]
+            history.append(dict(row, cameras=self.mask_frame(images, metas)))
+        return {"history":history, **self.identity}
+
+    def history(self, job, stop):
+        with self.history_lock:
+            if self.reader_run != job["run_id"]:
+                if self.reader:
+                    self.reader.close()
+                self.reader = UmiObservationReader(read(profile_path(job))["cameras"])
+                self.reader_run = job["run_id"]
+            def joints():
+                return call("robot-io", "feedback", job)["history"]
+            pair = self.reader.history(job["after_ns"], stop, timeout=job["timeout"], fetch_joints=joints)
+            if pair is None:
+                raise ObservationUnavailable("手首・Gemini画像と関節実測値を同期できませんでした")
+            rows = []
+            for sample in pair:
+                metas = [dict(sequence=c.sequence, session_id=c.session_id, monotonic_ns=c.monotonic_ns,
+                              timestamp_ns=c.timestamp_ns) for c in sample.cameras]
+                cameras = self.mask_frame([c.jpeg for c in sample.cameras], metas)
+                rows.append(dict(cameras=cameras, joints=sample.joints.tolist(), monotonic_ns=sample.monotonic_ns,
+                                 joint_monotonic_ns=sample.joint_monotonic_ns))
+            return {"history":rows, **self.identity}
+
+    def scene(self, job, stop):
+        config = read(profile_path(job))
+        op = job["operation"]
+        region = job["args"].get("region", "right")
+        if op not in {"observe","verify"} or region not in {"right","handover"}:
+            raise ValueError("Unknown scene operation")
+        handover = region == "handover"
+        previous = None
+        if handover or op == "verify":
+            previous = read(step_dir(job, "initial") / "scene.json")
+        after = time.monotonic_ns()
+        if handover:
+            after = read(step_dir(job, "boundary") / "boundary.json")["sent_ns"]
+        if MODE == "recorded":
+            ref = read(ASSETS / Path(config["reference"]["bundle"]).name)
+            anchors = {k:np.array(v) for k,v in ref["anchors"].items()}
+            anchors["right_cup"][:3,3] += [.015,-.010,0.]
+            anchors["handover_cup"][:3,3] += [-.015,.010,0.]
+            stamp = max(after + 1, time.monotonic_ns())
+            frame = dict(timestamp_ns=ref["handover_timestamp_ns" if handover else "reference_timestamp_ns"],
+                         monotonic_ns=stamp, session_id="bundled-reference", sequence=job["step"])
+            quality = {"source":"bundled_smoke_anchors"}
+        else:
+            prior = read(ASSETS / Path(config["reference"]["robot_camera_prior"]).name)
+            if prior["coordinate_frame"] != config["ee_frame"]:
+                raise ValueError("D435 mount frame differs")
+            mount = np.eye(4)
+            mount[:3,:3] = rotation_from_camera(prior["camera"])
+            mount[:3,3] = prior["camera"]["position"]
+            with closing(LiveCameras(config["cameras"])) as cam:
+                capture, (anchors, quality) = capture_cup(config, cam, mount, stop, after, handover=handover,
+                                                          session=previous["frame"]["session_id"] if previous else None)
+            frame = {k:capture[k] for k in ("timestamp_ns","monotonic_ns","sequence","session_id")}
+        if previous:
+            from scipy.spatial.transform import Rotation
+            for key in (("table",) if handover else ("table","right_cup")):
+                old, new = np.array(previous["anchors"][key]), anchors[key]
+                if (np.linalg.norm(new[:3,3] - old[:3,3]) > .025
+                        or Rotation.from_matrix(old[:3,:3].T @ new[:3,:3]).magnitude() > np.deg2rad(8)):
+                    raise ValueError(f"計画後にアンカーが移動しました（{key}）")
+        dest = step_dir(job)
+        dest.mkdir(exist_ok=True)
+        write(dest / "scene.json", dict(frame=frame, coordinate_frame=config["ee_frame"], quality=quality,
+                                         anchors={k:v.tolist() for k,v in anchors.items()}))
+        key = "handover" if handover else ("verified" if op == "verify" else "initial")
+        return dict(service=self.name, region=region, observed_ns=frame["monotonic_ns"], outputs={key:job["step"]})
+
+    def handle(self, route, job):
+        if route == "masks":
+            return self.mask_observation(job)
+        with watching(job) as stop:
+            if route == "skill":
+                return self.scene(job, stop)
+            if route == "history":
+                return self.history(job, stop)
+            if route == "recorded-wrist" and MODE == "recorded":
+                bundle = ASSETS / Path(read(profile_path(job))["refinement"]["checkpoint"]).name
+                case, = [c for c in read(bundle / "recorded_check.json") if c["context"]["side"] == job["args"]["side"]]
+                with ZipFile(bundle / "recorded_rgb.zip") as images:
+                    for row in case["observation"]["history"]:
+                        for camera in row["cameras"].values():
+                            camera["jpeg_b64"] = base64.b64encode(images.read(camera.pop("asset"))).decode()
+                return dict(observation=self.mask_observation(case["observation"]), expected=case["expected_action"])
+        raise ValueError("Unknown perception route")
+
+
+if __name__ == "__main__":
+    serve(Perception())

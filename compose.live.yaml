@@ -9,7 +9,7 @@ x-usb-camera: &usb-camera
   device_cgroup_rules: ["c 189:* rmw", "c 81:* rmw"]
 
 x-wrist-camera: &wrist-camera
-  image: kata-executor:v1
+  image: kata-trajectory:v2
   pull_policy: never
   init: true
   network_mode: none
@@ -48,13 +48,18 @@ services:
     <<: *wrist-camera
     command: ["right"]
   executor:
-    volumes:
-      - camera-frames:/dev/shm
-    environment:
-      KATA_MODE: live
+    environment: {KATA_MODE: live}
+  trajectory:
+    environment: {KATA_MODE: live}
+  robot-io:
+    environment: {KATA_MODE: live}
     networks:
       controller: {gw_priority: 1}
       modules: {}
+  perception:
+    volumes:
+      - camera-frames:/dev/shm
+    environment: {KATA_MODE: live}
     depends_on:
       d435: {condition: service_started}
       gemini: {condition: service_started}

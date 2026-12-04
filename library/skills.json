@@ -1,4 +1,36 @@
 {
-  "anchor-replay-v1": {"name": "SadoCupYakan AnchorReplay", "executor": "anchor_replay"},
-  "reference-home-v1": {"name": "参照の初期姿勢", "executor": "reference_home"}
+  "anchor-replay-v1": {
+    "name": "SadoCupYakan AnchorReplay",
+    "recipe": "sadocupyakan-v2"
+  },
+  "observe-anchor": {
+    "name": "カップの位置を観測",
+    "service": "perception",
+    "operation": "observe"
+  },
+  "plan-reference": {
+    "name": "アンカーから軌道を生成",
+    "service": "trajectory",
+    "operation": "plan"
+  },
+  "reference-home-v1": {
+    "name": "参照の初期姿勢",
+    "service": "trajectory",
+    "operation": "home"
+  },
+  "verify-anchor": {
+    "name": "初期姿勢でアンカーを再確認",
+    "service": "perception",
+    "operation": "verify"
+  },
+  "replay-anchored": {
+    "name": "カップの把持・搬送・設置",
+    "service": "trajectory",
+    "operation": "anchored"
+  },
+  "replay-reference": {
+    "name": "やかんの参照軌道を再生",
+    "service": "trajectory",
+    "operation": "reference"
+  }
 }
