@@ -15,12 +15,16 @@ make dry-run
 
 | コマンド | 動作 |
 |---|---|
-| `make dry-run` | 6サービスを起動。「ドライランを開始」で録画・教示データを使い、実機と同じタスク定義を50 Hzの模擬関節フィードバックで再生する。 |
+| `make dry-run` | 7サービスを起動。「ドライランを開始」で録画・教示データを使い、実機と同じタスク定義を50 Hzの模擬関節フィードバックで再生する。 |
 | `make live` | 同じWeb操作を実機モードに切り替え、4台のカメラと制御PC向けネットワークを追加する。関節指令の送信は「再生を開始」か「初期姿勢へ移動」で始まる。 |
 | `make status` / `make down` | KATAのコンテナの状態を表示する / KATAを終了する。 |
 | `make test` | 一時的な別のComposeプロジェクトで回帰試験・GPU試験を実行する。模擬制御PCと合成RGB-D試験は実機から隔離して動く。 |
 
-実機で使うときは、4台のカメラをKATAが取得でき、制御PCの指令入力を使う送信元がKATAだけであることを確認する。KATAは同時に1つの操作を受け付ける。旧環境のプロセスと排他制御を共有しない。
+実機で使うときは、4台のカメラをKATAが取得でき、制御PCの指令入力を使う送信元がKATAだけであることを確認する。推論・初期位置移動は同時に1件、教示録画は独立して1件受け付ける。旧環境のプロセスと排他制御を共有しない。
+
+## Foxglove で推論と録画を操作する
+
+Jetson の Foxglove WebSocket は `ws://100.123.82.89:18992`。Foxglove に KATA Operator 拡張をインストールし、`foxglove/operator-layout.json` をインポートすると推論と録画をタブで切り替えられる。接続先ポートは `KATA_FOXGLOVE_PORT` で変更できる。[拡張と操作方法](foxglove/README.md)
 
 ## モジュールと通信
 
@@ -30,8 +34,17 @@ Executor がタスクの順番と各スキルの入出力を管理する。KATA 
 flowchart TB
     phone["スマホのブラウザ"]
     pc["外部制御PC"]
+    subgraph studio["Foxglove デスクトップ"]
+        subgraph extension["KATA Operator 拡張"]
+            inferencePanel["推論パネル"]
+            recordingPanel["録画パネル"]
+        end
+    end
     subgraph kata["Jetson / KATA"]
         web["web<br/>操作画面"]
+        subgraph operator["Foxglove 操作"]
+            bridge["foxglove<br/>サービスと実行ログの配信"]
+        end
         executor["executor<br/>タスク実行・スキル呼び出し"]
         perception["perception<br/>物体認識・観測の時刻同期"]
         subgraph trajectory["trajectory / 軌道スキル"]
@@ -46,10 +59,13 @@ flowchart TB
             wr["wrist-right"]
         end
     end
+    inferencePanel <-->|推論操作・関節・EE・観測点群・認識位置| bridge
+    recordingPanel <-->|教示録画の操作・保存結果| bridge
+    bridge <-->|推論・教示録画の操作と状態| executor
     phone <-->|Web 操作・表示| web
     web <-->|開始・停止・初期姿勢・状態| executor
-    executor -->|アンカー観測・手首画像の認識| perception
-    perception -.->|アンカー姿勢・座標系・観測時刻・同期マスク| executor
+    executor -->|観測・画像認識・教示録画| perception
+    perception -.->|観測結果・同期マスク・録画の保存結果| executor
     executor -->|観測結果を渡して計画・接近・搬送| ik
     ik -.->|関節軌道の参照・再生する区間| executor
     executor -->|接近終了姿勢と同期観測を渡して把持補正| dp
@@ -66,6 +82,7 @@ flowchart TB
 |---|---|
 | `web` | スマホの操作を Executor に送り、実行状態を表示する。 |
 | `executor` | タスクをスキルに展開し、結果を次の入力に渡す。実行中のスキルが観測や区間再生を必要とすると、定義の `uses` から呼出先を決定し、その結果を待機中のスキルに返す。Python 標準ライブラリで動く。 |
+| `foxglove` | 推論と教示録画の操作を Executor に渡し、実際のスキル呼び出しと関節指令の EE 軌跡を拡張へ配信する。 |
 | `perception` | D435 から机・カップの姿勢を推定する。左右手首・Gemini のカップと手をマスク化し、Executor から受け取った関節実測と時刻を合わせる。 |
 | `trajectory/reference-ik` | Executor から受け取ったアンカーで参照軌道を変換し、Pinocchio で38関節の軌道を生成する。ホーム・接近・搬送・やかんの各区間を Executor に返す。 |
 | `trajectory/wrist-dp` | 接近終了時の姿勢と同期観測から、左右それぞれの把持位置を GPU で補正する。実機では5 Hzで補正と局所IKを解き、Executor に次の区間を返す。 |

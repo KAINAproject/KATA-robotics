@@ -9,10 +9,11 @@ from threading import Thread
 
 from .dispatch import SkillDispatcher
 from .modules import error_detail
+from .teaching import TeachingSessions
 from .tasks import Conflict, TaskRunner
 
 
-def handler(runner):
+def handler(runner, teaching=None):
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, value):
             body = json.dumps(value, ensure_ascii=False).encode()
@@ -29,6 +30,8 @@ def handler(runner):
                     return self.reply(200, runner.run_step.invoke("describe-wrist", {"args":{}}))
                 except Exception as exc:
                     return self.reply(503, {"error":error_detail(exc)})
+            if teaching and self.path == "/api/teaching/status":
+                return self.reply(200, teaching.status())
             if self.path == "/api/status":
                 self.reply(200, runner.status())
             else:
@@ -51,7 +54,7 @@ def handler(runner):
                     return self.reply(200, result)
                 except Exception as exc:
                     return self.reply(409, {"error":error_detail(exc)})
-            if self.path not in {"/api/start", "/api/home", "/api/stop"}:
+            if self.path not in {"/api/start", "/api/home", "/api/stop", "/api/teaching/start", "/api/teaching/stop"}:
                 return self.reply(404, {"error": "Unknown route"})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
@@ -60,7 +63,11 @@ def handler(runner):
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON object")
-                if self.path == "/api/stop":
+                if teaching and self.path == "/api/teaching/start":
+                    result = teaching.start(body["task"], body["request_id"])
+                elif teaching and self.path == "/api/teaching/stop":
+                    result = teaching.stop(body["run_id"])
+                elif self.path == "/api/stop":
                     result = runner.cancel(body["run_id"])
                 else:
                     result = runner.start(body["task"], self.path.rsplit("/", 1)[1], str(body["request_id"]))
@@ -85,7 +92,8 @@ def main():
         identity = dispatcher.invoke("describe-wrist", {"args":{}})
         print(json.dumps({"recorded_checks": dispatcher.check_wrist(identity["bundle"])}), flush=True)
         runner = TaskRunner(library, runs, os.environ["KATA_MODE"], dispatcher)
-        with ThreadingHTTPServer(("0.0.0.0", 8080), handler(runner)) as server:
+        teaching = TeachingSessions(runner)
+        with ThreadingHTTPServer(("0.0.0.0", 8080), handler(runner, teaching)) as server:
             def shutdown(*args):
                 runner.stop.set()
                 Thread(target=server.shutdown, daemon=True).start()
@@ -94,6 +102,7 @@ def main():
             try:
                 server.serve_forever(.1)
             finally:
+                teaching.close()
                 runner.close()
 
 

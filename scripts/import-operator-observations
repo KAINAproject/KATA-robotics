@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Extract the exact two RGB-D observations used to build the AnchorReplay reference."""
+import argparse
+from pathlib import Path
+import numpy as np
+from rosbags.rosbag2 import Reader
+from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
+from policies.reference_replay.mcap_reference import file_hash, read_frames
+from policies.reference_replay.pick_place_vision import localize_cup
+from kata.modules import read, write
+from kata.operator_observation import camera_mount, observation
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("session", type=Path)
+    parser.add_argument("assets", type=Path)
+    parser.add_argument("profile", type=Path)
+    args = parser.parse_args()
+    config = read(args.profile)
+    bundle = read(args.assets / Path(config["reference"]["bundle"]).name)
+    manifest = read(args.session / "manifest.json")
+    episode = bundle["reference_episode"]
+    segment = episode["source_segment"]
+    path = args.session / segment / (segment + ".mcap")
+    if file_hash(path) != episode["source_mcap_sha256"]:
+        raise ValueError("MCAP does not match the reference episode")
+    mount = camera_mount(config, args.assets)
+    dest = args.assets / "operator-scenes"
+    dest.mkdir(exist_ok=True)
+    with Reader(path) as reader:
+        for phase,time_key,target in (("initial","reference_timestamp_ns","right_cup"),
+                                      ("handover","handover_timestamp_ns","handover_cup")):
+            timestamp = int(bundle[time_key])
+            frame = read_frames(reader, manifest, timestamp, 0, Ros2CdrCodec(), cameras=("d435",))["d435"]
+            if frame["timestamp_ns"] != timestamp:
+                raise ValueError("Recorded RGB-D observation does not match the reference timestamp")
+            result = localize_cup(frame, mount, config["planning"], handover=phase=="handover")
+            np.testing.assert_allclose(result[0][target],bundle["anchors"][target],atol=1e-5)
+            data = observation(frame, mount, config["ee_frame"], result, phase=="handover")
+            data.update(source_mcap_sha256=episode["source_mcap_sha256"], source_segment=segment)
+            write(dest / (phase+".json"), data)
+            print(phase,data["timestamp_ns"],data["cloud"]["count"],data["objects"][0]["position_m"])
+
+
+if __name__ == "__main__":
+    main()

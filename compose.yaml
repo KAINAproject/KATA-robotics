@@ -19,6 +19,7 @@ services:
     runtime: nvidia
     volumes:
       - ./assets/reference:/reference:ro
+      - ${KATA_TEACHING_CLIP:-./assets/teaching-clip}:/teaching-clip:ro
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs
   wrist-dp:
@@ -68,6 +69,21 @@ services:
       <<: *health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=2).close()"]
     stop_grace_period: 25s
+  foxglove:
+    <<: *module
+    image: kata-foxglove:v1
+    build: {context: ., dockerfile: docker/foxglove.Dockerfile}
+    networks: [phone, operator]
+    ports: ["${KATA_WEB_IP:-127.0.0.1}:${KATA_FOXGLOVE_PORT:-18992}:8765"]
+    volumes:
+      - ./library:/kata/library:ro
+      - ./assets/reference:/reference:ro
+      - ${KATA_RUNS_DIR:-./runs}:/runs:ro
+    depends_on:
+      executor: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/operator-ready').st_mtime < 8"]
   web:
     image: kata-web:v1
     build: {context: ., dockerfile: docker/web.Dockerfile}

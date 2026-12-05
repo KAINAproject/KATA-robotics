@@ -7,10 +7,11 @@ COPY vendor/policies /project/policies
 COPY vendor/kaina_policy /project/kaina_policy
 COPY vendor/training /project/training
 COPY --from=replay /app/kaina_policy/foreground_pointcloud.py /project/kaina_policy/
-COPY --from=replay /app/kaina_policy/integrations/table_geometry.py /project/kaina_policy/integrations/
+COPY --from=replay /app/kaina_policy/integrations/ros2_cdr.py /app/kaina_policy/integrations/table_geometry.py /project/kaina_policy/integrations/
 COPY --from=replay /app/policies/common/shared_memory.py /project/policies/common/
 COPY --from=replay /app/policies/dp3/shared_memory.py /project/policies/dp3/
 COPY compat/replay/live.py compat/replay/pick_place_vision.py compat/replay/cupmovev3_umi_contract.py /project/policies/reference_replay/
-COPY kata/perception.py kata/observations.py kata/scene.py /kata/kata/
+COPY --from=replay /app/kaina_policy/integrations/msg /project/kaina_policy/integrations/msg
+COPY kata/operator_observation.py kata/teaching_capture.py kata/perception.py kata/observations.py kata/scene.py /kata/kata/
 ENTRYPOINT ["python", "-m", "kata.perception"]
 CMD []

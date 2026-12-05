@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ES2021","lib":["ES2021","DOM","DOM.Iterable"],"module":"ESNext","moduleResolution":"Node","strict":true,"skipLibCheck":true,"esModuleInterop":true},"include":["src"]}

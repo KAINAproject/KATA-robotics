@@ -1,0 +1,17 @@
+{
+  "layout": "Tab!kataOperator",
+  "configById": {
+    "Tab!kataOperator": {
+      "activeTabIdx": 0,
+      "tabs": [
+        {"title": "推論", "layout": "KATA Operator.KATA 推論!kataInference"},
+        {"title": "録画", "layout": "KATA Operator.KATA 録画!kataTeaching"}
+      ]
+    },
+    "KATA Operator.KATA 推論!kataInference": {},
+    "KATA Operator.KATA 録画!kataTeaching": {}
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {"speed": 1}
+}

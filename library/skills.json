@@ -134,5 +134,27 @@
   "reset-wrist": {
     "service": "trajectory/wrist-dp",
     "operation": "reset"
+  },
+  "record-demonstration": {
+    "name": "カメラ・関節の教示録画",
+    "service": "perception",
+    "operation": "record-teaching",
+    "uses": [
+      "open-teaching-feedback",
+      "read-teaching-feedback",
+      "close-teaching-feedback"
+    ]
+  },
+  "open-teaching-feedback": {
+    "service": "robot-io",
+    "operation": "teaching-open"
+  },
+  "read-teaching-feedback": {
+    "service": "robot-io",
+    "operation": "teaching-read"
+  },
+  "close-teaching-feedback": {
+    "service": "robot-io",
+    "operation": "teaching-close"
   }
 }

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Extract a self-contained dry-run sample with the original CDR and capture timestamps."""
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+from rosbags.rosbag2 import Reader, Writer
+from rosbags.rosbag2.writer import CompressionFormat, CompressionMode, StoragePlugin
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("bag", type=Path)
+parser.add_argument("destination", type=Path)
+parser.add_argument("--seconds", type=float, default=6)
+args = parser.parse_args()
+required = {"/joint_states", "/camera/center/rgb", "/camera/wrist/left/rgb", "/camera/wrist/right/rgb",
+            "/kaina/camera/gemini336/color", "/camera/center/depth/image_raw", "/kaina/camera/gemini336/depth"}
+extra = {"/camera/center/camera_info", "/kaina/camera/gemini336/camera_info", "/kaina/camera/frame_metadata"}
+with Reader(args.bag) as source:
+    selected = [c for c in source.connections if c.topic in required | extra and c.msgcount]
+    if required - {c.topic for c in selected}:
+        raise ValueError("A teaching clip requires both RGB-D cameras, both wrist cameras and measured joints")
+    first = {}
+    for c, stamp, data in source.messages(connections=selected):
+        first.setdefault(c.topic, (stamp, data))
+        if required <= first.keys():
+            break
+    start = max(first[name][0] for name in required)
+    target = Writer(args.destination, version=9, storage_plugin=StoragePlugin.MCAP)
+    target.set_compression(CompressionMode.STORAGE, CompressionFormat.ZSTD)
+    with target:
+        channels = {c.id:target.add_connection(c.topic,c.msgtype,msgdef=c.msgdef.data,rihs01=c.digest) for c in selected}
+        counts = Counter()
+        for c in selected:
+            if c.topic.endswith("camera_info") and c.topic in first and first[c.topic][0] < start:
+                target.write(channels[c.id], start, first[c.topic][1])
+        for c, stamp, data in source.messages(connections=selected, start=start, stop=start+int(args.seconds*1e9)):
+            target.write(channels[c.id], stamp, data)
+            counts[c.topic] += 1
+    if required - counts.keys():
+        raise ValueError(f"Incomplete source interval: {counts}")
+    provenance = dict(source=str(args.bag), start_ns=start, seconds=args.seconds, counts=counts)
+    (args.destination / "source.json").write_text(json.dumps(provenance, indent=2)+"\n")
+    print(json.dumps(provenance))

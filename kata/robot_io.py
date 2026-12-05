@@ -9,6 +9,7 @@ import numpy as np
 from kaina_policy.interfaces.kaina import KAINA_COMMAND_NAMES
 from .commands import CommandStream, home_speed
 from .detection import RunSignal
+from .teaching_feedback import FeedbackSubscriptions
 from .journal import CommandJournal
 from .modules import MODE, alive, profile_path, read, run_dir, serve, write
 
@@ -198,8 +199,11 @@ class RobotIO:
     def __init__(self):
         self.lock = Lock()
         self.session = None
+        self.teaching = FeedbackSubscriptions()
 
     def handle(self, route, job):
+        if route in {"teaching-open", "teaching-read", "teaching-close"}:
+            return self.teaching.handle(route, job)
         if "args" in job:
             args = job["args"]
             if args.keys() & {"run_id", "mode", "profile", "step", "token", "operation", "args"}:
@@ -256,6 +260,7 @@ class RobotIO:
         raise ValueError("Unknown robot I/O route")
 
     def close(self):
+        self.teaching.close()
         with self.lock:
             if self.session:
                 self.session.close()

@@ -108,9 +108,14 @@ class TaskRunner:
                 if (previous["task"], previous["action"], previous["mode"]) != (task_id, action, self.mode):
                     raise Conflict("同じ操作IDが別の実行に使用されています")
                 return previous
+            if (dest / "teaching.json").exists():
+                raise Conflict("このIDは録画で使用されています")
             if self.worker is not None or self.closed:
                 raise Conflict("実行中の操作があります")
-            dest.mkdir(exist_ok=True)
+            try:
+                dest.mkdir()
+            except FileExistsError:
+                raise Conflict("この実行IDは使用済みです") from None
             snapshots = dest / "profiles"
             snapshots.mkdir(exist_ok=True)
             for name in {step["profile"] for step in steps}:

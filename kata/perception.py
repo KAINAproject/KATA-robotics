@@ -12,9 +12,9 @@ from zipfile import ZipFile
 import zlib
 
 import numpy as np
-from kaina_policy.integrations.table_geometry import rotation_from_camera
 from policies.reference_replay.live import LiveCameras
 from .scene import capture_cup
+from .operator_observation import camera_mount, observation, publish, record_view
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
 from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
 from .detection import ObservationUnavailable
@@ -96,6 +96,8 @@ class Perception:
         if op not in {"observe","verify"} or region not in {"right","handover"}:
             raise ValueError("Unknown scene operation")
         handover = region == "handover"
+        phase = "handover" if handover else ("verified" if op == "verify" else "initial")
+        view = {}
         previous = None
         if handover or op == "verify":
             previous = job["inputs"]["initial"]
@@ -113,16 +115,25 @@ class Perception:
             frame = dict(timestamp_ns=ref["handover_timestamp_ns" if handover else "reference_timestamp_ns"],
                          monotonic_ns=stamp, session_id="bundled-reference", sequence=job["step"])
             quality = {"source":"bundled_smoke_anchors"}
+            def recorded_view():
+                packet = read(ASSETS / "operator-scenes" / ("handover.json" if handover else "initial.json"))
+                if (packet["source_mcap_sha256"] != ref["reference_episode"]["source_mcap_sha256"]
+                        or packet["timestamp_ns"] != str(frame["timestamp_ns"]) or packet["frame"] != config["ee_frame"]):
+                    raise ValueError("表示用点群の参照エピソードまたは時刻が一致しません")
+                for obj in packet["objects"]:
+                    obj["planning_position_m"] = anchors[obj["id"]][:3,3].tolist()
+                return packet
+            view = record_view(job, phase, frame, recorded_view)
         else:
-            prior = read(ASSETS / Path(config["reference"]["robot_camera_prior"]).name)
-            if prior["coordinate_frame"] != config["ee_frame"]:
-                raise ValueError("D435 mount frame differs")
-            mount = np.eye(4)
-            mount[:3,:3] = rotation_from_camera(prior["camera"])
-            mount[:3,3] = prior["camera"]["position"]
+            publish(job, phase, {"objects":[]})
+            mount = camera_mount(config, ASSETS)
+            def store_observation(frame, result):
+                nonlocal view
+                view = record_view(job, phase, frame, lambda: observation(frame, mount, config["ee_frame"], result, handover))
             with closing(LiveCameras(config["cameras"])) as cam:
                 capture, (anchors, quality) = capture_cup(config, cam, mount, stop, after, handover=handover,
-                                                          session=previous["frame"]["session_id"] if previous else None)
+                                                          session=previous["frame"]["session_id"] if previous else None,
+                                                          on_observation=store_observation)
             frame = {k:capture[k] for k in ("timestamp_ns","monotonic_ns","sequence","session_id")}
         if previous:
             from scipy.spatial.transform import Rotation
@@ -133,11 +144,10 @@ class Perception:
                     raise ValueError(f"計画後にアンカーが移動しました（{key}）")
         dest = step_dir(job)
         dest.mkdir(exist_ok=True)
-        scene = dict(frame=frame, coordinate_frame=config["ee_frame"], quality=quality,
+        scene = dict(frame=frame, coordinate_frame=config["ee_frame"], quality=quality, observation=view,
                      anchors={k:v.tolist() for k,v in anchors.items()})
         write(dest / "scene.json", scene)
-        key = "handover" if handover else ("verified" if op == "verify" else "initial")
-        return dict(service=self.name, region=region, observed_ns=frame["monotonic_ns"], outputs={key:scene})
+        return dict(service=self.name, region=region, observed_ns=frame["monotonic_ns"], outputs={phase:scene})
 
     def recorded_wrist(self, args):
         name = args["bundle"]
@@ -157,6 +167,9 @@ class Perception:
         if route == "recorded-wrist":
             return self.recorded_wrist(job["args"])
         with watching(job) as stop:
+            if route == "record-teaching":
+                from .teaching_capture import record
+                return record(job, stop)
             if route in {"observe", "verify"}:
                 return self.scene(job, stop)
             if route == "history":

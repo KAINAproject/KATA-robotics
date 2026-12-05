@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export KATA_UID="$(id -u)" KATA_GID="$(id -g)" KATA_WEB_IP=127.0.0.1 KATA_WEB_PORT=0
+export KATA_UID="$(id -u)" KATA_GID="$(id -g)" KATA_WEB_IP=127.0.0.1 KATA_WEB_PORT=0 KATA_FOXGLOVE_PORT=0
 project="kata-test-$$"
 stack=(docker compose -p "$project" -f compose.yaml -f tests/compose.yaml)
 volume="$project-frames"
@@ -29,6 +29,9 @@ docker run --rm --network none -e KATA_MODE=live -v "$PWD/library:/kata/library:
 docker run --rm -d --name "$project-camera" --network none -e PYTHONPATH=/app:/vendor -v "$PWD/vendor:/vendor:ro" \
   -v "$volume:/dev/shm" -v "$PWD/tests:/tests:ro" -v "$PWD/assets/reference:/fixtures:ro" \
   --entrypoint python kata-camera-d435:aa85055d1e4a /tests/camera_ring.py publish >/dev/null
+docker run --rm --network none -e KATA_MODE=live -v "$PWD/library:/kata/library:ro" \
+  -v "$PWD/kata:/kata/kata:ro" -v "$PWD/tests:/tests:ro" -v "$volume:/dev/shm" \
+  --entrypoint python kata-reference-ik:v1 /tests/teaching_loopback.py
 address=$("${stack[@]}" port web 8080)
 python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR" empty_table
 python3 tests/distributed_run.py "http://$address" "$KATA_RUNS_DIR" target_not_detected

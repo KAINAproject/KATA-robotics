@@ -25,3 +25,9 @@ d3d92d92b8df9fac69d523603e97a9e8cc9a5914a138c8a9224451f8f77d4e36 kata-base-repla
 aa85055d1e4a2e97f28264733dec1ebafc8565a04cd087f568b0336c034fdaca kata-camera-d435:aa85055d1e4a
 a4169543ec2860e4127c3c4d3c45c6a69bd3af84cb027c39d1b787122acf5cd7 kata-camera-gemini336:a4169543ec28
 IMAGES
+
+docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/src:/app:/app/tools \
+  -v "$PWD:/src:ro" -v "$PWD/compat/replay/pick_place_vision.py:/app/policies/reference_replay/pick_place_vision.py:ro" \
+  -v "$source_root/data/recordings/SadoCupYakanv2:/session:ro" -v "$PWD/assets/reference:/reference" \
+  --entrypoint python kata-base-replay:d3d92d92b8df /src/scripts/import-operator-observations \
+  /session /reference /src/library/profiles/sadocupyakan-v2.json

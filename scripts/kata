@@ -9,6 +9,7 @@ if [[ -z "${KATA_WEB_IP:-}" ]] && command -v tailscale >/dev/null; then
 fi
 export KATA_WEB_IP="${KATA_WEB_IP:-127.0.0.1}"
 export KATA_WEB_PORT="${KATA_WEB_PORT:-18991}"
+export KATA_FOXGLOVE_PORT="${KATA_FOXGLOVE_PORT:-18992}"
 base=(docker compose -f compose.yaml)
 live=("${base[@]}" -f compose.live.yaml)
 case "$command" in
@@ -18,6 +19,7 @@ case "$command" in
     if [[ "$command" == live ]]; then stack=("${live[@]}"); else stack=("${base[@]}"); fi
     "${stack[@]}" up -d --build --remove-orphans --wait "$@"
     echo "KATA $command · http://$KATA_WEB_IP:$KATA_WEB_PORT/"
+    echo "Foxglove WebSocket · ws://$KATA_WEB_IP:$KATA_FOXGLOVE_PORT"
     ;;
   down) exec "${live[@]}" down ;;
   logs) exec "${live[@]}" logs "$@" ;;
