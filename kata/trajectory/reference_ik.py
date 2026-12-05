@@ -15,6 +15,8 @@ from policies.reference_replay.segments import smoothstep
 from tools.pointcloud_reference_baseline import sha
 from tools.reference_ee_kinematics import MODEL_SOURCE, V4_URDF
 
+from kata import taught
+from . import taught_replay
 from kata.commands import home_speed
 from kata.modules import MODE, profile_path, read, serve, step_dir, watching, write
 from kata.motion_client import RemoteMotion
@@ -54,12 +56,12 @@ def load_plan(job, config):
         return report, data["commands"], data["time_s"], data["ee_root_poses"]
 
 
-def home(job, config, reference, stop):
+def home(job, config, target, stop):
     phase = job["args"].get("phase", "manual")
     settings = config["execution"]
-    target = reference.joints[0]
     if phase != "manual":
-        report, commands, _, _ = load_plan(job, config)
+        loader = taught_replay.load if config["schema"] == taught.SCHEMA else load_plan
+        report, commands, _, _ = loader(job, config)
         target = commands[0]
         if phase == "start" and not 0 <= (time.time_ns() - int(report["planned_at_ns"])) / 1e9 <= settings["max_plan_age_seconds"]:
             raise ValueError("初期計画の有効時間を超えました")
@@ -98,7 +100,11 @@ def home(job, config, reference, stop):
                 raise RuntimeError("初期姿勢に収束しませんでした")
             stop.wait(period)
     write(step_dir(job) / "io.json", opened)
-    return dict(phase=phase, joints=len(target), outputs={"io":opened})
+    outputs = {"io":opened}
+    if config["schema"] == taught.SCHEMA:
+        outputs["last_motion_receipt"] = dict(frame=0, sent_ns=motion.last_receipt["sent_ns"],
+                                              command=motion.last_receipt["command"])
+    return dict(phase=phase, joints=len(target), outputs=outputs)
 
 
 def approach(job, config, reference, stop):
@@ -198,11 +204,24 @@ class ReferenceIK:
 
     def handle(self, operation, job):
         with watching(job) as stop:
-            config = load_config(profile_path(job))
+            path = profile_path(job)
+            config = read(path)
+            if config.get("schema") == taught.SCHEMA:
+                if operation == "prepare-taught":
+                    result = taught_replay.prepare(job, config)
+                elif operation == "replay-taught":
+                    result = taught_replay.replay(job, config, stop)
+                elif operation == "home":
+                    initial = taught.asset(config, "trajectory.npz")["commands"][0]
+                    result = home(job, config, initial, stop)
+                else:
+                    raise ValueError("Unsupported skill for a taught reference")
+                return dict(result, service=self.name, operation=operation)
+            config = load_config(path)
             if operation == "plan":
                 result = prepare(job, config, load_reference(config))
             elif operation == "home":
-                result = home(job, config, load_reference(config), stop)
+                result = home(job, config, load_reference(config).joints[0], stop)
             elif operation == "approach":
                 result = approach(job, config, load_reference(config), stop)
             elif operation == "carry":

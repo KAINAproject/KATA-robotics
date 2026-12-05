@@ -18,6 +18,7 @@ services:
     build: {context: ., dockerfile: docker/perception.Dockerfile}
     runtime: nvidia
     volumes:
+      - ./assets/sadocomplete:/sadocomplete:ro
       - ./assets/reference:/reference:ro
       - ${KATA_TEACHING_CLIP:-./assets/teaching-clip}:/teaching-clip:ro
       - ./library:/kata/library:ro
@@ -29,6 +30,7 @@ services:
     build: {context: ., dockerfile: docker/wrist.Dockerfile}
     runtime: nvidia
     volumes:
+      - ./assets/sadocomplete:/sadocomplete:ro
       - ./assets/reference:/reference:ro
       - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
       - ./assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro
@@ -49,6 +51,7 @@ services:
     image: kata-reference-ik:v1
     build: {context: ., dockerfile: docker/reference-ik.Dockerfile}
     volumes:
+      - ./assets/sadocomplete:/sadocomplete:ro
       - ./assets/reference:/app/deployments/anchorreplay_sadocupyakan_v2:ro
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs

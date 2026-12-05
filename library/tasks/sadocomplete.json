@@ -1,0 +1,54 @@
+{
+  "id": "sadocomplete",
+  "name": "通しのお点前（sadoComplete v0.1）",
+  "steps": [
+    {
+      "skill": "plan-taught-reference",
+      "profile": "sadocomplete"
+    },
+    {
+      "skill": "reference-home-v1",
+      "profile": "sadocomplete",
+      "args": {
+        "phase": "start"
+      }
+    },
+    {
+      "skill": "replay-taught-section",
+      "profile": "sadocomplete",
+      "args": {
+        "until": "kettle"
+      }
+    },
+    {
+      "skill": "grasp-kettle-dp",
+      "profile": "sadocomplete"
+    },
+    {
+      "skill": "replay-taught-section",
+      "profile": "sadocomplete",
+      "args": {
+        "after": "kettle",
+        "until": "chakin"
+      }
+    },
+    {
+      "skill": "grasp-chakin-dp",
+      "profile": "sadocomplete"
+    },
+    {
+      "skill": "replay-taught-section",
+      "profile": "sadocomplete",
+      "args": {
+        "after": "chakin"
+      }
+    },
+    {
+      "skill": "reference-home-v1",
+      "profile": "sadocomplete",
+      "args": {
+        "phase": "return"
+      }
+    }
+  ]
+}

@@ -145,6 +145,7 @@ def serve(service, port=8080, *, max_request_bytes=16 * 1024 * 1024):
     dialogs = SkillDialogs()
 
     class Handler(BaseHTTPRequestHandler):
+        disable_nagle_algorithm = True
         def answer(self, status, result):
             data = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
             self.send_response(status)

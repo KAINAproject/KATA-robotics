@@ -33,7 +33,8 @@ class OperatorObservations:
                     if observed and observed.get("quality", {}).get("source") == "bundled_smoke_anchors":
                         path = self.reference / ("handover.json" if phase=="handover" else "initial.json")
                         return path, (phase,str(observed["frame"]["timestamp_ns"]))
-            return self.reference / "initial.json", ("reference",None)
+            if run.get("task") in {None, "sadocupyakan-v2"}:
+                return self.reference / "initial.json", ("reference",None)
         return None, None
 
     def poll(self, channel, run, mode):

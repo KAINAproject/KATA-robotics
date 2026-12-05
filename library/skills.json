@@ -156,5 +156,48 @@
   "close-teaching-feedback": {
     "service": "robot-io",
     "operation": "teaching-close"
+  },
+  "plan-taught-reference": {
+    "name": "通し教示から参照軌道を準備",
+    "service": "trajectory/reference-ik",
+    "operation": "prepare-taught"
+  },
+  "replay-taught-section": {
+    "name": "教示の関節軌道を再生",
+    "service": "trajectory/reference-ik",
+    "operation": "replay-taught",
+    "uses": [
+      "play-motion"
+    ]
+  },
+  "grasp-kettle-dp": {
+    "name": "左手のDPでやかんを掴みに行く",
+    "service": "trajectory/wrist-dp",
+    "operation": "grasp-kettle",
+    "uses": [
+      "observe-grasp-wrist",
+      "begin-motion",
+      "cut-motion",
+      "read-motion"
+    ]
+  },
+  "grasp-chakin-dp": {
+    "name": "右手のDPで茶巾を掴みに行く",
+    "service": "trajectory/wrist-dp",
+    "operation": "grasp-chakin",
+    "uses": [
+      "observe-grasp-wrist",
+      "begin-motion",
+      "cut-motion",
+      "read-motion"
+    ]
+  },
+  "observe-grasp-wrist": {
+    "name": "把持側の手首で対象を観測",
+    "service": "perception",
+    "operation": "grasp-history",
+    "uses": [
+      "read-joints"
+    ]
   }
 }

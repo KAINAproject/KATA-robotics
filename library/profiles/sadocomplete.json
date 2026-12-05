@@ -1,0 +1,101 @@
+{
+  "schema": "kata-taught-reference-v1",
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "reference": {
+    "session": "sadoCompletev0.1",
+    "episode": 6,
+    "recording_manifest_sha256": "57a0f846ed1e911c86158e3f5af888c4e24deba05c0797f2ad5032c555f4d415",
+    "fps": 10,
+    "bundle_sha256": "ac54ff3b3c7bf486e58a71e59ea83d4b04c961bde6bb1d1e445990ccb7b5883e"
+  },
+  "grasps": {
+    "kettle": {
+      "side": "left",
+      "start_frame": 393,
+      "end_frame": 510,
+      "training_run": "yakancatch_left_path_1000ms_v1",
+      "checkpoint_sha256": "dd9869b258209fc2ed847f73b9e6942409d7b5b35b07c4894aabec3ec53a68c7",
+      "mask_sha256": "5ebd281da84ae7fd7bfb7ce4de4063c28d5f825695b55768a1ac041400b4476a"
+    },
+    "chakin": {
+      "side": "right",
+      "start_frame": 1361,
+      "end_frame": 1400,
+      "training_run": "chakincatch_path_1000ms_v1",
+      "checkpoint_sha256": "45bf4ba47c50ea51bfcec9e22b1f4c743d8ca2b8eec560c121519d251c8ac03c",
+      "mask_sha256": "2dca45b49fcacc0ab4e4c1ee0516013b52dc6d7641241bb9b78afd19227ecc99",
+      "recorded_from_frame": 1355
+    }
+  },
+  "rejoin_frames": 8,
+  "detection_attempts": 3,
+  "encoder_sha256": "274061676eee4f144cbb864870402b1664ee0e392a40b77d57ce123fd6f61dc7",
+  "camera_sha256": "1ad02b2115062fd52c4f0f1b4ae46dca581c5af58359d31051aba85d336e2a5e",
+  "ik": {
+    "position_tolerance_m": 0.002,
+    "rotation_tolerance_rad": 0.035,
+    "max_joint_correction_rad": null,
+    "max_iterations": 100
+  },
+  "cameras": {
+    "d435": "kaina_d435_frames",
+    "max_age_ms": 400,
+    "wait_seconds": 10,
+    "wrist": {
+      "right_serial": "200901010000",
+      "left_serial": "200901010001",
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "buffer_count": 4,
+      "rotation_degrees": 180,
+      "source": "usb"
+    },
+    "gemini336": "kaina_gemini336_frames"
+  },
+  "execution": {
+    "rate": 1.0,
+    "command_hz": 50,
+    "max_speed_rad_s": null,
+    "home_max_speed_rad_s": null,
+    "home_min_seconds": 5,
+    "home_tolerance_rad": 0.15,
+    "home_settle_timeout_seconds": null,
+    "feedback_stale_seconds": 0.3,
+    "tracking_error_rad": 0.35,
+    "max_lag_seconds": 0.1,
+    "max_plan_age_seconds": 120,
+    "settle_seconds": 1,
+    "connect_timeout_seconds": 10,
+    "wait_for_home_settle": false,
+    "wait_for_manual_home_settle": false,
+    "tracking_joint_names": [
+      "right_shoulder_pitch",
+      "right_shoulder_roll",
+      "right_upperarm",
+      "right_elbow",
+      "right_forearm",
+      "right_wrist_pitch",
+      "right_wrist_yaw",
+      "left_shoulder_pitch",
+      "left_shoulder_roll",
+      "left_upperarm",
+      "left_elbow",
+      "left_forearm",
+      "left_wrist_pitch",
+      "left_wrist_yaw"
+    ]
+  },
+  "zenoh": {
+    "enabled": true,
+    "endpoint": "udp/192.168.11.2:7447?rel=0",
+    "connect_timeout_ms": 1000,
+    "joint_state_key": "joint_states",
+    "final_command_key": "kaina/kainacommand/command",
+    "policy_command_key": "kaina/policyhub/command",
+    "allow_command_publish": false,
+    "shadow_mode": false,
+    "publish_rgbd": false,
+    "isolate_final_command_session": true
+  }
+}

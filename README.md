@@ -1,6 +1,6 @@
 # KATA — 型
 
-Knowledge-guided Assembly for Task Acquisition。Jetsonで技能を組み合わせて実行するロボット制御プロジェクト。最初のタスクは、現行のカップとやかんの教示軌道を使う `SadoCupYakan v2 AnchorReplay`。スマホで開始・停止・初期姿勢への移動を操作できる。
+Knowledge-guided Assembly for Task Acquisition。Jetsonで技能を組み合わせて実行するロボット制御プロジェクト。最初のタスクは、現行のカップとやかんの教示軌道を使う `SadoCupYakan v2 AnchorReplay`。通し教示を使う `sadocomplete` も、Foxgloveまたはスマホから開始・停止・初期姿勢への移動を操作できる。
 
 ## 起動
 
@@ -49,7 +49,7 @@ flowchart TB
         perception["perception<br/>物体認識・観測の時刻同期"]
         subgraph trajectory["trajectory / 軌道スキル"]
             ik["reference-ik<br/>Pinocchio IK・参照軌道再生"]
-            dp["wrist-dp<br/>カップ把持位置の補正"]
+            dp["wrist-dp<br/>カップ補正・やかんと茶巾の把持接近DP"]
         end
         io["robot-io<br/>50 Hz の補間・送信"]
         subgraph cameras["カメラ取得 / 実機モード"]
@@ -68,8 +68,8 @@ flowchart TB
     perception -.->|観測結果・同期マスク・録画の保存結果| executor
     executor -->|観測結果を渡して計画・接近・搬送| ik
     ik -.->|関節軌道の参照・再生する区間| executor
-    executor -->|接近終了姿勢と同期観測を渡して把持補正| dp
-    dp -.->|補正区間・教示軌道への復帰点| executor
+    executor -->|参照区間・把持側の同期観測を渡してDPを実行| dp
+    dp -.->|DPの指令区間・最終指令と教示への復帰点| executor
     executor -->|区間の再生・実測取得・停止| io
     io -.->|関節実測・送信済みの姿勢と時刻| executor
     cameras -->|共有メモリの画像| perception
@@ -83,9 +83,9 @@ flowchart TB
 | `web` | スマホの操作を Executor に送り、実行状態を表示する。 |
 | `executor` | タスクをスキルに展開し、結果を次の入力に渡す。実行中のスキルが観測や区間再生を必要とすると、定義の `uses` から呼出先を決定し、その結果を待機中のスキルに返す。Python 標準ライブラリで動く。 |
 | `foxglove` | 推論と教示録画の操作を Executor に渡し、実際のスキル呼び出しと関節指令の EE 軌跡を拡張へ配信する。 |
-| `perception` | D435 から机・カップの姿勢を推定する。左右手首・Gemini のカップと手をマスク化し、Executor から受け取った関節実測と時刻を合わせる。 |
+| `perception` | D435 から机・カップの姿勢を推定する。左右手首・Gemini のカップと手をマスク化し、Executor から受け取った関節実測と時刻を合わせる。やかんと茶巾は把持側の手首で、それぞれの専用セグメンターを使う。 |
 | `trajectory/reference-ik` | Executor から受け取ったアンカーで参照軌道を変換し、Pinocchio で38関節の軌道を生成する。ホーム・接近・搬送・やかんの各区間を Executor に返す。 |
-| `trajectory/wrist-dp` | 接近終了時の姿勢と同期観測から、左右それぞれの把持位置を GPU で補正する。実機では5 Hzで補正と局所IKを解き、Executor に次の区間を返す。 |
+| `trajectory/wrist-dp` | 接近終了時の姿勢と同期観測から、左右それぞれの把持位置を GPU で補正する。実機では5 Hzで補正と局所IKを解き、Executor に次の区間を返す。やかん・茶巾のスキルは対象別の学習済みDPで10点の掌軌道を予測し、先頭点を局所IKで関節指令に変換する。 |
 | `robot-io` | Executor が指定した区間をローカルの50 Hzで補間・送信し、最後に送った関節姿勢と時刻を返す。実機では Zenoh で `joint_states` を受信し、制御PCの既存入力 `kaina/policyhub/command` へ送信する。録画モードは同じ周期で模擬関節を更新する。 |
 
 スキルの切替中や次の補正の計算中は Robot I/O が直前の指令を保持する。スマホで停止すると、Executor が実行IDを指定して `stop-motion` を呼ぶ。実行器が終了した場合は実行ごとのファイルロックで検知する。
@@ -104,6 +104,31 @@ flowchart TB
 D435と手首DPは異なる新しい観測で3回連続してカップを検出できない場合に `target_not_detected` を返す。新しい観測が取得できない場合は `observation_unavailable` となる。画面の「完了」は再生の完了を示す。把持・設置の物理的な成否判定は今後の実装項目。
 
 録画ドライランのD435アンカーには以前のドライランと同じ教示アンカーと既定オフセットを使う。左右の手首GPU推論は実際の録画JPEGを認識サービスでマスク化して期待値と比較する。送信する模擬軌道には基準計画を使う。実機の閉ループ補正には動作中に取得した新しい画像と関節実測を使う。
+
+## sadoComplete の通し再生
+
+Foxglove の推論ページまたはスマホのタスク欄で「通しのお点前（sadoComplete v0.1）」を選ぶ。API は既存の `POST /api/start` に `{"task":"sadocomplete","request_id":"<新しいUUID>"}` を渡す。
+
+教示は v0.1 のエピソード6。MCAP の5分割（000008〜000012）を同一時計でつなぎ、教示指令を10 Hzで抽出した。参照の長さは267.2秒、2,673フレーム。v0.2 エピソード0には関節指令・実測ともに約2.16秒の欠落があった。
+
+| 教示上の時刻 | Executor が呼ぶスキル | 動作 |
+|---|---|---|
+| 開始 | `plan-taught-reference` → `reference-home-v1` | 教示とロボットモデルを照合し、初期姿勢へ移動する。 |
+| 0〜39.3秒 | `replay-taught-section` | やかんの接近開始まで教示を再生する。 |
+| 39.3〜51.0秒 | `grasp-kettle-dp` | 左手首でやかん全体をマスクし、左掌の接近軌道を更新する。 |
+| 51.0〜136.1秒 | `replay-taught-section` | やかんの指閉じ・搬送を含む教示を再生する。 |
+| 136.1〜140.0秒 | `grasp-chakin-dp` | 右手首で茶巾をマスクし、右掌の接近軌道を更新する。 |
+| 140.0〜267.2秒、終了 | `replay-taught-section` → `reference-home-v1` | 茶巾の指閉じから最後まで再生し、初期姿勢に戻る。 |
+
+両DPとも、把持側の手首画像と同期した38関節実測を2時刻分使う。観測間隔は75〜125 ms。10個の予測点はすべて最新の実測掌を基準とし、100 ms先の点を指令に使う。反対の腕と指は教示指令に従う。次の参照区間はRobot I/Oが最後に送った38関節から始まり、0.8秒かけて教示に復帰する。新しい画像で3回続けて未検出なら `target_not_detected` で停止する。
+
+録画ドライランでも、同じ教示に含まれる生の手首JPEGとその撮影時刻の関節実測を使って両DPを推論し、生成した関節指令を模擬I/Oに渡す。各DPステップの `predictions.npz` に観測時刻、掌基準の10点、ロボット基準の10姿勢、各区間で実際に送信した最終関節指令を保存する。実行後は `docker compose run --rm --no-deps -v "$PWD/tests:/tests:ro" --entrypoint python wrist-dp /tests/grasp_path_replay.py /runs/<実行ID>` で確認できる。全予測の座標変換と区間の引き渡しを照合し、各DPの中央フレームを元の学習用推論コードで再計算する。
+
+別のJetsonでは既存の参照資産をインポートした後、KATAのルートで次を実行する。インポーターは全MCAP、DP・マスク重み、生成するバンドルのSHA-256を照合する。
+
+```bash
+PYTHONPATH="$HOME/kaina-policy-platform" "$HOME/kaina-policy-platform/.venv/bin/python" scripts/import-sadocomplete "$HOME/kaina-policy-platform"
+```
 
 ## タスクとスキルの追加
 

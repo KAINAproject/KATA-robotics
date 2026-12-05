@@ -14,6 +14,7 @@ import zlib
 import numpy as np
 from policies.reference_replay.live import LiveCameras
 from .scene import capture_cup
+from .grasp_observation import GraspMasks
 from .operator_observation import camera_mount, observation, publish, record_view
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
 from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
@@ -29,6 +30,7 @@ class Perception:
 
     def __init__(self):
         self.masks = CupMasks()
+        self.grasps = GraspMasks()
         self.gpu_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cup-masks")
         self.cache = OrderedDict()
         self.history_lock = Lock()
@@ -172,6 +174,8 @@ class Perception:
                 return record(job, stop)
             if route in {"observe", "verify"}:
                 return self.scene(job, stop)
+            if route == "grasp-history":
+                return self.grasps.history(read(profile_path(job)), job, stop, self.gpu_worker)
             if route == "history":
                 return self.history(job, stop)
         raise ValueError("Unknown perception route")

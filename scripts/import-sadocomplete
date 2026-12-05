@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Import one complete MCAP episode and both trained grasp policies into KATA."""
+import argparse
+from hashlib import file_digest
+import json
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from rosbags.rosbag2 import Reader
+from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
+from kaina_policy.interfaces.kaina import KAINA_COMMAND_NAMES, KAINA_POLICY_JOINT_NAMES
+from policies.wrist_dp.anchor_grasp_io import anchor_grasp_io
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def checked(path, expected):
+    if digest(path) != expected:
+        raise ValueError(f"Checksum mismatch: {path}")
+    return path
+
+
+def import_episode(root, out, config):
+    ref = config["reference"]
+    source = root / "data/recordings" / ref["session"]
+    document = read(checked(source / "manifest.json", ref["recording_manifest_sha256"]))
+    segments = sorted((s for s in document["segments"] if s["episode_index"] == ref["episode"]),
+                      key=lambda s: s["first_timestamp_ns"])
+    if not segments or not document["clean_shutdown"]:
+        raise ValueError("Missing complete recording")
+    first = segments[0]["first_timestamp_ns"]
+    period = 10**9 // ref["fps"]
+    topics = {"/camera/wrist/" + spec["side"] + "/rgb": name for name, spec in config["grasps"].items()}
+    bounds = {name: (first + spec.get("recorded_from_frame", spec["start_frame"]) * period - 350_000_000,
+                     first + spec["end_frame"] * period + 450_000_000) for name, spec in config["grasps"].items()}
+    images = {name: {} for name in bounds}
+    timed_joints, nearest = {}, {}
+    clocks = {"/kaina/kainacommand/command": [], "/joint_states": []}
+    codec = Ros2CdrCodec()
+    for segment in segments:
+        bag = source / segment["name"]
+        checked(bag / (bag.name + ".mcap"), segment["sha256"])
+        with Reader(bag) as reader:
+            selected = [c for c in reader.connections if c.topic in {*topics, "/kaina/kainacommand/command", "/joint_states"}]
+            for connection, stamp, payload in reader.messages(selected):
+                if connection.topic in clocks:
+                    clocks[connection.topic].append(stamp)
+                if connection.topic == "/kaina/kainacommand/command":
+                    frame = (stamp - first + period // 2) // period
+                    error = abs(stamp - first - frame * period)
+                    if error < nearest.get(frame, (period // 2 + 1,))[0]:
+                        nearest[frame] = (error, payload)
+                elif connection.topic == "/joint_states":
+                    if any(lo-50_000_000 <= stamp <= hi+50_000_000 for lo, hi in bounds.values()):
+                        timed_joints[stamp] = codec.deserialize_joint_state(payload, KAINA_POLICY_JOINT_NAMES)["joint_positions"]
+                else:
+                    name = topics[connection.topic]
+                    lo, hi = bounds[name]
+                    if lo <= stamp <= hi:
+                        images[name][stamp] = bytes(codec.deserialize_compressed_image(payload)["data"])
+    gaps = {}
+    for topic, stamps in clocks.items():
+        ordered = np.unique(stamps)
+        if len(ordered) < 2 or ordered[0]-first > period or segments[-1]["last_timestamp_ns"]-ordered[-1] > period:
+            raise ValueError(f"Incomplete teaching stream: {topic}")
+        gaps[topic] = int(np.diff(ordered).max())
+        if gaps[topic] > period:
+            raise ValueError(f"Gap in {topic} exceeds a reference frame: {gaps[topic]} ns")
+    if sorted(nearest) != list(range(len(nearest))):
+        raise ValueError("Missing a 10 Hz reference command across recording parts")
+    commands = []
+    for frame in range(len(nearest)):
+        msg = codec.deserialize_command(nearest[frame][1])
+        if msg["names"] != list(KAINA_COMMAND_NAMES):
+            raise ValueError("Unexpected recorded command order")
+        commands.append(msg["targets"])
+    commands = np.array(commands)
+    if commands.shape != (len(nearest), 38) or not np.isfinite(commands).all() or np.max(abs(commands)) > 3.14:
+        raise ValueError("Invalid 38-axis taught commands")
+    np.savez(out / "trajectory.npz", commands=commands, time_s=np.arange(len(commands))/ref["fps"],
+             names=np.asarray(KAINA_COMMAND_NAMES))
+    joint_ns = np.array(sorted(timed_joints))
+    samples = np.array([timed_joints[t] for t in joint_ns])
+    for name, frames in images.items():
+        stamps, aligned, jpegs = [], [], []
+        for stamp, jpeg in sorted(frames.items()):
+            hi = int(np.searchsorted(joint_ns, stamp))
+            if hi == 0 or hi == len(joint_ns) or joint_ns[hi] - joint_ns[hi-1] > 50_000_000:
+                continue
+            ratio = (stamp - joint_ns[hi-1]) / (joint_ns[hi] - joint_ns[hi-1])
+            aligned.append(samples[hi-1] + ratio * (samples[hi] - samples[hi-1]))
+            stamps.append(stamp)
+            jpegs.append(jpeg)
+        if len(stamps) < 4:
+            raise ValueError(f"Missing aligned wrist images for {name}")
+        np.savez(out / f"{name}-wrist.npz", stamps=stamps, joints=aligned,
+                 offsets=np.cumsum([0]+[len(j) for j in jpegs]), jpegs=np.frombuffer(b"".join(jpegs), np.uint8))
+    return dict(session=ref["session"], episode=ref["episode"], origin_ns=first, fps=ref["fps"],
+                frames=len(commands), max_gap_ns=gaps, parts=[s["sha256"] for s in segments])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--destination", type=Path, default=Path("assets/sadocomplete"))
+    args = parser.parse_args()
+    root, dest = args.source.resolve(), args.destination.resolve()
+    config = read(Path(__file__).resolve().parents[1] / "library/profiles/sadocomplete.json")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent) as staging:
+        out = Path(staging) / "bundle"
+        out.mkdir()
+        manifest = import_episode(root, out, config)
+        for name, spec in config["grasps"].items():
+            info = read(root / "outputs/wrist_dp" / spec["training_run"] / "inference.json")
+            if (info["anchor_dp_io"] != anchor_grasp_io(spec["side"]) or info["output_shape"] != [10, 6]
+                    or info["encoder_sha256"] != config["encoder_sha256"]):
+                raise ValueError(f"{name} model contract differs")
+            for key, label, checksum in (("checkpoint", "path", "checkpoint_sha256"), ("segmenter", "mask", "mask_sha256")):
+                shutil.copyfile(checked(root / info[key], spec[checksum]), out / f"{name}-{label}.pt")
+        manifest["sha256"] = {p.name:digest(p) for p in sorted(out.iterdir())}
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
+        expected = config["reference"].get("bundle_sha256")
+        if expected:
+            checked(out / "manifest.json", expected)
+        if dest.exists() and any(dest.iterdir()):
+            checked(dest / "manifest.json", digest(out / "manifest.json"))
+            for name, checksum in manifest["sha256"].items():
+                checked(dest / name, checksum)
+        else:
+            out.replace(dest)
+        print(f'{manifest["frames"]} frames, {len(manifest["parts"])} recording parts, manifest {digest(dest/"manifest.json")}')
+
+
+if __name__ == "__main__":
+    main()

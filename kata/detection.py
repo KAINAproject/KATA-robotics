@@ -31,7 +31,7 @@ class TargetNotDetected(RuntimeError):
     def __init__(self, source, attempts):
         self.source = source
         self.attempts = attempts
-        super().__init__(f"{source}でカップを検出できませんでした（{attempts}回）。")
+        super().__init__(f"{source}で対象物を検出できませんでした（{attempts}回）。")
 
 
 class ObservationUnavailable(RuntimeError):

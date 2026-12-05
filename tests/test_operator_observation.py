@@ -55,3 +55,12 @@ class OperatorObservationTest(TestCase):
             latest=channel.log.call_args.args[0]
             self.assertEqual(latest["objects"],[])
             self.assertNotIn("cloud", latest)
+
+    def test_other_recording_does_not_show_the_old_cup_cloud(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "initial.json").write_text(json.dumps({"objects":[{"id":"right_cup"}]}))
+            view = OperatorObservations(root, root)
+            channel = Mock()
+            view.poll(channel, {"run_id":str(uuid4()), "task":"sadocomplete", "state":"running"}, "recorded")
+            self.assertEqual(channel.log.call_args.args[0]["objects"], [])

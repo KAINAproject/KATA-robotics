@@ -114,6 +114,14 @@ class WristDP:
         if route == "reset":
             self.policy.reset()
             return {"status": "reset"}
+        if route in {"grasp-kettle", "grasp-chakin"}:
+            from .grasp_path import grasp
+            with watching(job) as stop:
+                config = read(profile_path(job))
+                name = route.removeprefix("grasp-")
+                self.policy.prepare_grasp(config, name)
+                result = grasp(job, config, name, self.policy.predict_grasp, stop)
+                return dict(result, service=self.name, operation=route)
         if route != "correct-grasp":
             raise ValueError("Unknown wrist DP operation")
         with watching(job, on_failure=lambda: abort_motion(job)) as stop:

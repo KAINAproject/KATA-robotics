@@ -45,6 +45,8 @@ class CupMoveUmiService:
         if not record['use_proprioception'] or self.policy.finger_input is not manifest.get('finger_input', True):
             raise ValueError('The deployed UMI feedback contract differs from its manifest')
         self.visual, self.config = load_umi_encoder(ENCODER, 'cuda')
+        from kata.trajectory.grasp_path import GraspPolicies
+        self.grasps = GraspPolicies(self.visual, self.config, manifest['encoder_sha256'])
         self.cache = OrderedDict()
         self.lock = Lock()
         self.identity = dict(name=NAME, task='cupmovev3', schema=SCHEMA, action_steps=1, seed=INFERENCE_SEED, requires_visible_cup=True,
@@ -118,6 +120,12 @@ class CupMoveUmiService:
         if fingers is not None and (fingers.shape != (2, 24) or not np.isfinite(fingers).all()):
             raise ValueError('Expected 24 measured finger angles per history step')
         return triples, identities, palms, fingers
+
+    def prepare_grasp(self, config, target):
+        self._worker.submit(self.grasps.prepare, config, target).result()
+
+    def predict_grasp(self, config, target, observation, palms):
+        return self._worker.submit(self.grasps.predict, config, target, observation, palms).result()
 
     def infer(self, observation, context, *, timeout=None):
         start = perf_counter()
