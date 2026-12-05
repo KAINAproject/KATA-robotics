@@ -170,6 +170,24 @@
       "play-motion"
     ]
   },
+  "grasp-right-cup-dp": {
+    "name": "右手のDPで茶碗を掴みに行く",
+    "service": "trajectory/wrist-dp",
+    "operation": "grasp-right-cup",
+    "uses": [
+      "observe-cup-wrists",
+      "play-motion"
+    ]
+  },
+  "grasp-left-cup-dp": {
+    "name": "左手のDPで茶碗を掴みに行く",
+    "service": "trajectory/wrist-dp",
+    "operation": "grasp-left-cup",
+    "uses": [
+      "observe-cup-wrists",
+      "play-motion"
+    ]
+  },
   "grasp-kettle-dp": {
     "name": "左手のDPでやかんを掴みに行く",
     "service": "trajectory/wrist-dp",
@@ -196,6 +214,14 @@
     "name": "把持側の手首で対象を観測",
     "service": "perception",
     "operation": "grasp-history",
+    "uses": [
+      "read-joints"
+    ]
+  },
+  "observe-cup-wrists": {
+    "name": "左右の手首と関節を同期して茶碗を確認",
+    "service": "perception",
+    "operation": "cup-history",
     "uses": [
       "read-joints"
     ]

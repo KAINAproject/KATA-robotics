@@ -9,7 +9,16 @@
     "bundle_sha256": "ac54ff3b3c7bf486e58a71e59ea83d4b04c961bde6bb1d1e445990ccb7b5883e"
   },
   "grasps": {
+    "right-cup": {
+      "policy": "cup_pick",
+      "side": "right",
+      "start_frame": 65,
+      "end_frame": 94,
+      "checkpoint_sha256": "3c1d1855c683452c907be5789fdfff9c2b70e0527ebed10d3c31b24f9fa55a71",
+      "metadata_sha256": "cefd02e25342b76e6efd1741fae86ad24e73ec5e58876064926cb890fc4547eb"
+    },
     "kettle": {
+      "policy": "grasp_path",
       "side": "left",
       "start_frame": 393,
       "end_frame": 510,
@@ -17,7 +26,16 @@
       "checkpoint_sha256": "dd9869b258209fc2ed847f73b9e6942409d7b5b35b07c4894aabec3ec53a68c7",
       "mask_sha256": "5ebd281da84ae7fd7bfb7ce4de4063c28d5f825695b55768a1ac041400b4476a"
     },
+    "left-cup": {
+      "policy": "cup_pick",
+      "side": "left",
+      "start_frame": 872,
+      "end_frame": 925,
+      "checkpoint_sha256": "95a799b055c13d33602480fc372f380b040363d68964eb0fd4d481dc400f37e1",
+      "metadata_sha256": "150df6a8c69739b1b4115de6dd85393239b8b09f7ee54cd00693483a50657260"
+    },
     "chakin": {
+      "policy": "grasp_path",
       "side": "right",
       "start_frame": 1361,
       "end_frame": 1400,
@@ -97,5 +115,14 @@
     "shadow_mode": false,
     "publish_rgbd": false,
     "isolate_final_command_session": true
+  },
+  "cup_pick": {
+    "training_run": "cup_pick_ee15cm_20261202",
+    "observation_sha256": "b7cecb038191ca3cdafa1c7cd38d92efc026ba4c28f8755070c14320d1b0942c",
+    "ddim_steps": 8,
+    "entry_radius_m": 0.10,
+    "seed": 42,
+    "entry_blend_frames": 6,
+    "replan_frames": 10
   }
 }

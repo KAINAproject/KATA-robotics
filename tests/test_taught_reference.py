@@ -23,9 +23,22 @@ class TaughtReferenceTest(unittest.TestCase):
         catalog = TaskCatalog(library)
         steps = catalog.steps("sadocomplete", "start")
         self.assertEqual([s["skill"] for s in steps], [
-            "plan-taught-reference", "reference-home-v1", "replay-taught-section", "grasp-kettle-dp",
+            "plan-taught-reference", "reference-home-v1", "replay-taught-section", "grasp-right-cup-dp",
+            "replay-taught-section", "grasp-kettle-dp", "replay-taught-section", "grasp-left-cup-dp",
             "replay-taught-section", "grasp-chakin-dp", "replay-taught-section", "reference-home-v1"])
-        self.assertEqual({k:s["side"] for k,s in config["grasps"].items()}, {"kettle":"left","chakin":"right"})
+        self.assertEqual({k:s["side"] for k,s in config["grasps"].items()},
+                         {"right-cup":"right","kettle":"left","left-cup":"left","chakin":"right"})
+        from kata.observations import recorded_cup_history
+        for name in ("right-cup", "left-cup"):
+            frame = config["grasps"][name]["start_frame"]
+            pair = recorded_cup_history(config, name, frame, 0)
+            fresh = recorded_cup_history(config, name, frame, pair[-1].monotonic_ns+1)
+            self.assertGreater(fresh[-1].monotonic_ns, pair[-1].monotonic_ns)
+            self.assertTrue(75_000_000 <= pair[1].monotonic_ns-pair[0].monotonic_ns <= 125_000_000)
+            for sample in pair:
+                self.assertEqual(len(sample.cameras), 2)
+                self.assertEqual(sample.joints.shape, (38,))
+                self.assertLessEqual(abs(sample.cameras[0].monotonic_ns-sample.cameras[1].monotonic_ns),50_000_000)
         self.assertEqual(catalog.steps("sadocomplete", "home")[0]["profile"], "sadocomplete")
 
     def test_reference_rejoins_the_command_actually_sent_by_dp(self):

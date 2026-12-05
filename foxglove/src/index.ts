@@ -8,7 +8,7 @@ const inference = `<div class="workspace"><section class="viewport">
   <div class="canvas" data-id="canvas"></div>
   <div class="leg"><span data-id="reference-legend" hidden><i></i>右手 <i class="left"></i>左手</span>
   <span data-id="dp-legend" hidden><i class="dp"></i>DP 予測</span><span data-id="path-label">軌跡待ち</span></div>
-  <div class="leg layers"><label><input data-id="cloud" type="checkbox" checked> D435 点群</label>
+  <div class="leg layers"><label><input data-id="cloud" type="checkbox" checked> 机付近の点群</label>
   <label><input data-id="objects" type="checkbox" checked> 物体の認識位置</label><span data-id="observation">観測待ち</span></div>
   <div class="leg" data-id="coordinates" hidden></div><div class="leg" data-id="origin">座標を待っています</div></section>
   <div class="rail"><section class="history"><div class="bar"><h2>スキル呼び出し <small data-id="total"></small></h2>
@@ -325,7 +325,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
         if (msg.topic === TOPIC + "cloud" && !record) {
           const data = msg.message as CloudData;
           if (status?.run?.run_id && data.run_id !== status.run.run_id) continue;
-          const key = JSON.stringify([data.run_id, data.session, data.timestamp_ns, data.error]);
+          const key = JSON.stringify([data.run_id, data.session, data.sequence, data.timestamp_ns, data.table, data.error]);
           if (key !== cloudKey) {
             cloudKey = key;
             scene?.showCloud(data.cloud);

@@ -82,7 +82,7 @@ class RunView:
                 if path.is_file():
                     prediction = json.loads(path.read_bytes())
                     if prediction.get("reference_frame") is not None:
-                        self.reference_frame = prediction["reference_frame"]
+                        self.reference_frame = max(self.reference_frame, prediction["reference_frame"])
         latest = self.latest
         return dict(run_id=self.run_id, frame=self.ref["ee_frame"], step=run.get("step"), reference_frame=self.reference_frame,
                     measured=latest["measured"] if latest else self.ref["commands_rad"][0], table=table,

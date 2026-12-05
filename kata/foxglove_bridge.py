@@ -70,20 +70,21 @@ def main():
                                             run=dict({k:v for k,v in run.items() if k != "results"},
                                                      skill_name=view.labels.get(run.get("skill")))))
                 try:
-                    channels["scene"].log(view.update(run))
+                    scene = view.update(run)
                     scene_error = None
                 except (OSError, ValueError, KeyError, IndexError) as exc:
                     # A missing or damaged visualization artifact must not disable the stop service.
-                    channels["scene"].log(dict(run_id=run.get("run_id"), fault=str(exc)))
+                    scene = dict(run_id=run.get("run_id"), fault=str(exc))
                     if str(exc) != scene_error:
                         logging.exception("Run visualization")
                     scene_error = str(exc)
+                channels["scene"].log(scene)
                 calls = list(view.calls.values())
                 if run["state"] in {"stopped", "interrupted", "error"}:
                     calls = [dict(c, state="interrupted") if c["state"] == "running" else c for c in calls]
                 channels["skills"].log(dict(run_id=view.run_id, calls=calls))
                 observations.poll(channels["perception"], run, status["mode"])
-                clouds.poll(channels["cloud"], run, status["mode"], view.reference_frame)
+                clouds.poll(channels["cloud"], run, status["mode"], view.reference_frame, scene.get("table"))
                 ready.touch()
                 last_error = None
             except Exception as exc:

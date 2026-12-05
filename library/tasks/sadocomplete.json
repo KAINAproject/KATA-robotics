@@ -17,6 +17,18 @@
       "skill": "replay-taught-section",
       "profile": "sadocomplete",
       "args": {
+        "until": "right-cup"
+      }
+    },
+    {
+      "skill": "grasp-right-cup-dp",
+      "profile": "sadocomplete"
+    },
+    {
+      "skill": "replay-taught-section",
+      "profile": "sadocomplete",
+      "args": {
+        "after": "right-cup",
         "until": "kettle"
       }
     },
@@ -29,6 +41,18 @@
       "profile": "sadocomplete",
       "args": {
         "after": "kettle",
+        "until": "left-cup"
+      }
+    },
+    {
+      "skill": "grasp-left-cup-dp",
+      "profile": "sadocomplete"
+    },
+    {
+      "skill": "replay-taught-section",
+      "profile": "sadocomplete",
+      "args": {
+        "after": "left-cup",
         "until": "chakin"
       }
     },

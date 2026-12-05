@@ -77,22 +77,21 @@ def joint_at(tick, joints):
 
 
 def synchronized_samples(cameras, joints):
-    left, right, gemini = cameras
+    left, *others = cameras
     for anchor in left:
         tick = anchor.monotonic_ns
         measured = joint_at(tick, joints)
         if measured is None or abs(measured[0] - tick) > SPAN_NS:
             continue
-        others = [[frame for frame in frames if abs(frame.monotonic_ns - tick) <= SPAN_NS]
-                  for frames in (right, gemini)]
+        nearby = [[frame for frame in frames if abs(frame.monotonic_ns - tick) <= SPAN_NS] for frames in others]
         matches = []
-        for right_frame, gemini_frame in product(*others):
-            stamps = (tick, measured[0], right_frame.monotonic_ns, gemini_frame.monotonic_ns)
+        for group in product(*nearby):
+            stamps = (tick, measured[0], *(f.monotonic_ns for f in group))
             if max(stamps) - min(stamps) <= SPAN_NS:
-                matches.append((abs(stamps[2] - tick) + abs(stamps[3] - tick), right_frame, gemini_frame))
+                matches.append((sum(abs(t - tick) for t in stamps[2:]), group))
         if matches:
-            _, right_frame, gemini_frame = min(matches, key=lambda item: item[0])
-            yield Observation((anchor, right_frame, gemini_frame), measured[1], measured[0])
+            _, group = min(matches, key=lambda item: item[0])
+            yield Observation((anchor, *group), measured[1], measured[0])
 
 
 def history_pair(samples, after_ns, previous=None):
@@ -108,6 +107,69 @@ def history_pair(samples, after_ns, previous=None):
                    for a, b in zip(prior.cameras, current.cameras, strict=True)):
                 return prior, current
     return None
+
+
+def recorded_cup_history(config, target, frame, after_ns):
+    """Select a synchronized pair from the two wrists of this teaching episode."""
+    from . import taught
+    from .detection import ObservationUnavailable
+
+    spec = config["grasps"][target]
+    if spec["policy"] != "cup_pick" or not spec["start_frame"] <= frame < spec["end_frame"]:
+        raise ValueError("Cup observation requested outside its grasp interval")
+    info = taught.bundle(config)
+    data = taught.arrays("cup-pick/observations.npz", config["cup_pick"]["observation_sha256"])
+    if int(data["origin_ns"]) != info["origin_ns"]:
+        raise ValueError("Cup observations belong to another episode")
+    tick = info["origin_ns"] + round(frame * 1e9 / info["fps"])
+    lo, hi = tick - 225_000_000, tick + 400_000_000
+    cameras = []
+    side = spec["side"]
+    # The taking wrist owns the observation clock, including detection retries.
+    for name in ("wrist_"+side, "wrist_"+("left" if side == "right" else "right")):
+        stamps, offsets = data[name+"_ns"], data[name+"_offsets"]
+        begin, end = np.searchsorted(stamps, [lo, hi])
+        frames = []
+        for i in range(begin, end):
+            stamp = int(stamps[i])
+            jpeg = data[name+"_jpegs"][offsets[i]:offsets[i+1]].tobytes()
+            frames.append(CameraFrame(f"{info['session']}/{info['episode']}/{name}", i+1, stamp, stamp, jpeg))
+        cameras.append(frames)
+    stamps = data["joint_ns"]
+    begin, end = np.searchsorted(stamps, [lo, hi])
+    joints = [(int(stamps[i]), data["joints"][i]) for i in range(max(0,begin-1), min(len(stamps),end+1))]
+    samples = sorted(synchronized_samples(cameras, joints), key=lambda s: abs(s.monotonic_ns - tick))
+    pair = history_pair(samples, max(after_ns, tick-SPAN_NS))
+    if pair is None or pair[-1].monotonic_ns > tick+350_000_000:
+        raise ObservationUnavailable("教示時刻に対応する左右手首画像と関節実測を同期できませんでした")
+    return pair
+
+
+def wrist_history(camera_config, side, cutoff, limit=8):
+    try:
+        frames = recent_wrist_frames(camera_config, side, cutoff, limit=limit)
+    except (FileNotFoundError, KeyError, ValueError):
+        return []
+    return [CameraFrame(meta['session_id'], meta['frame_number'], meta['monotonic_ns'], meta['timestamp_ns'], jpeg)
+            for meta, jpeg in frames]
+
+
+def live_cup_history(config, side, job, stop, after_ns):
+    from .detection import ObservationUnavailable
+    cameras = config['cameras']
+    deadline = time.monotonic() + cameras['wait_seconds']
+    while not stop.is_set():
+        cutoff = time.monotonic_ns() - cameras['max_age_ms']*1_000_000
+        sides = (side, "left" if side == "right" else "right")
+        views = [wrist_history(cameras, wrist, cutoff, limit=16) for wrist in sides]
+        joints = [(stamp, np.asarray(q)) for stamp,q in job.ask("read-joints", history=True)["history"]]
+        pair = history_pair(list(synchronized_samples(views, joints)), after_ns)
+        if pair is not None:
+            return pair
+        if time.monotonic() >= deadline:
+            raise ObservationUnavailable("左右手首画像と関節実測を同期できませんでした")
+        stop.wait(.008)
+    raise InterruptedError("茶碗の観測を停止しました")
 
 
 class UmiObservationReader:
@@ -133,14 +195,7 @@ class UmiObservationReader:
                 self.joints.append((stamp, positions))
 
     def camera_history(self, cutoff):
-        wrists = []
-        for side in ('left', 'right'):
-            try:
-                images = recent_wrist_frames(self.cameras, side, cutoff)
-            except (FileNotFoundError, KeyError, ValueError):
-                images = []
-            wrists.append([CameraFrame(frame['session_id'], frame['frame_number'], frame['monotonic_ns'],
-                                      frame['timestamp_ns'], jpeg) for frame, jpeg in images])
+        wrists = [wrist_history(self.cameras, side, cutoff) for side in ('left', 'right')]
         frames = []
         try:
             latest = self.gemini.read()

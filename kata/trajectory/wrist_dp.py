@@ -122,6 +122,14 @@ class WristDP:
         if route == "reset":
             self.policy.reset()
             return {"status": "reset"}
+        if route in {"grasp-right-cup", "grasp-left-cup"}:
+            from .cup_pick import grasp
+            with watching(job) as stop:
+                config = read(profile_path(job))
+                name = route.removeprefix("grasp-")
+                self.policy.prepare_cup(config, config["grasps"][name])
+                result = grasp(job, config, name, self.policy.predict_cup, stop)
+                return dict(result, service=self.name, operation=route)
         if route in {"grasp-kettle", "grasp-chakin"}:
             from .grasp_path import grasp
             with watching(job) as stop:

@@ -114,10 +114,16 @@ def inference(c):
 
 
 def check_cloud(packet):
+    import numpy as np
     cloud = packet["cloud"]
     assert packet["source"] == "d435_shared_memory" and cloud["count"] > 1000
     assert len(base64.b64decode(cloud["rgb"])) == 3 * cloud["count"]
     assert len(base64.b64decode(cloud["xyz_mm_le"])) == 6 * cloud["count"]
+    xyz = np.frombuffer(base64.b64decode(cloud["xyz_mm_le"]), "<i2").reshape(-1,3) / 1000
+    table = np.array(packet["table"])
+    local = (xyz-table[:3,3]) @ table[:3,:3]
+    # Up to half a millimetre of quantization on each robot axis.
+    assert np.all(local >= [-.351, -.501, -.051]) and np.all(local <= [.351, .501, .351])
 
 
 def complete_teaching(c):
@@ -125,6 +131,8 @@ def complete_teaching(c):
     rid = c.start("inference/start", "sadocomplete")
     print("sadocomplete", rid, flush=True)
     predictions, captures, endpoints, first_frames = defaultdict(set), defaultdict(set), {}, {}
+    sections = (3,5,7,9,11)
+    grasps = {4:("right",20,94), 6:("left",10,510), 8:("left",20,925), 10:("right",10,1400)}
     last_cloud = last_step = None
     deadline = time.monotonic() + 360
     while time.monotonic() < deadline:
@@ -140,16 +148,18 @@ def complete_teaching(c):
             print("step", step, run.get("skill_name"), flush=True)
             last_step = step
         plan, forecast = scene["plan"], scene.get("prediction")
-        if step in (3,5,7) and plan:
+        if step in sections and plan:
             assert not forecast
             end = endpoints.setdefault(step, plan[-1])
             assert end == plan[-1]
             first_frames.setdefault(step, set()).add(tuple(plan[0][0]))
-        if step in (4,6):
+        if step in grasps:
             assert not plan
             if forecast:
-                assert forecast["side"] == ("left" if step==4 else "right")
-                assert len(forecast["points"]) == 11
+                side, horizon, end = grasps[step]
+                assert forecast["side"] == side and not forecast["fixture"]
+                expected = min(horizon,end-forecast["reference_frame"]+1) if horizon == 20 else 1+horizon
+                assert len(forecast["points"]) == expected
                 predictions[step].add(tuple(tuple(p) for p in forecast["points"]))
         packet = c.latest.get("cloud", {})
         if packet.get("run_id") == rid and "cloud" in packet and packet["timestamp_ns"] != last_cloud:
@@ -160,10 +170,11 @@ def complete_teaching(c):
             break
     else:
         raise TimeoutError(rid)
-    assert all(len(first_frames.get(step, ())) > 5 for step in (3,5,7))
-    assert all(len(predictions[step]) > 4 for step in (4,6))
-    assert all(len(captures[step]) > 4 for step in (3,4,5,6,7))
+    assert all(len(first_frames.get(step, ())) > 5 for step in sections)
+    assert all(len(predictions[step]) >= minimum for step,minimum in ((4,3),(6,5),(8,6),(10,5)))
+    assert all(len(captures[step]) > 4 for step in (*sections,*grasps))
     assert run["io"]["robot_commands_sent"] is False
+    assert run["io"]["fault"] is None
     print(json.dumps(dict(run=rid,clouds={k:len(v) for k,v in captures.items()},predictions={k:len(v) for k,v in predictions.items()},io=run["io"])),flush=True)
 
 

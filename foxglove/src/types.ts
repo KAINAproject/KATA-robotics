@@ -80,6 +80,8 @@ export interface ObservedObject {
 export type CloudData = {
   run_id?: string;
   session?: string;
+  sequence?: string;
+  table?: number[][];
   timestamp_ns?: string;
   mode: string;
   cloud?: { count: number; xyz_mm_le: string; rgb: string };

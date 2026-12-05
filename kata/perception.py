@@ -18,9 +18,9 @@ from .grasp_observation import GraspMasks
 from .operator_observation import camera_mount, detection_view, publish, record_view
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
 from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
-from .detection import ObservationUnavailable
+from .detection import NoTarget, ObservationUnavailable, find_target
 from .modules import MODE, profile_path, read, serve, step_dir, watching, write
-from .observations import UmiObservationReader
+from .observations import UmiObservationReader, live_cup_history, recorded_cup_history
 
 ASSETS = Path("/reference")
 
@@ -41,6 +41,8 @@ class Perception:
                          (("detector_sha256","cup_hand/weights/best.pt"), ("camera_sha256","camera.json"))}
         if any(manifest[k] != v for k, v in self.identity.items()):
             raise ValueError("Detector or wrist calibration differs from deployment")
+        # Load the detector on its serving thread before starting the live observation clock.
+        self.gpu_worker.submit(self.masks.detector.one, (root / "warmup.jpg").read_bytes(), 0).result()
 
     def mask_frame(self, images, sources):
         key = tuple((meta["session_id"], meta["sequence"], meta["monotonic_ns"], sha256(image).digest())
@@ -164,6 +166,35 @@ class Perception:
                     camera["jpeg_b64"] = base64.b64encode(images.read(camera.pop("asset"))).decode()
         return dict(observation=self.mask_observation(case["observation"]), expected=case["expected_action"])
 
+    def cup_history(self, job, stop):
+        config, args = read(profile_path(job)), job["args"]
+        name, frame = args["target"], args["frame"]
+        spec = config["grasps"][name]
+        if spec["policy"] != "cup_pick" or not spec["start_frame"] <= frame < spec["end_frame"]:
+            raise ValueError("Observation outside cup grasp")
+        side = spec["side"]
+
+        def acquire(after):
+            if job["mode"] == "recorded":
+                pair = recorded_cup_history(config, name, frame, after+1)
+            else:
+                pair = live_cup_history(config, side, job, stop, after+1)
+            return pair[-1].monotonic_ns, pair
+
+        def visible(pair):
+            capture = pair[-1].cameras[0]
+            planes = self.gpu_worker.submit(self.masks.detector.one, capture.jpeg, ("right","left").index(side)).result()
+            if not planes[0].any():
+                raise NoTarget(name)
+
+        pair, _ = find_target("茶碗（把持側の手首）", config["detection_attempts"], args["after_ns"],
+                              stop, acquire, visible)
+        # The checkpoint always consumes left, then right, regardless of the wrist chosen as the clock.
+        model_order = (0,1) if side == "left" else (1,0)
+        return dict(target=name, side=side, observed_ns=pair[-1].monotonic_ns,
+                    stamps=[s.monotonic_ns for s in pair], joints=[s.joints.tolist() for s in pair],
+                    images=[[base64.b64encode(s.cameras[i].jpeg).decode() for i in model_order] for s in pair])
+
     def handle(self, route, job):
         if route == "masks":
             return self.mask_observation(job["args"]["observation"])
@@ -177,6 +208,8 @@ class Perception:
                 return self.scene(job, stop)
             if route == "grasp-history":
                 return self.grasps.history(read(profile_path(job)), job, stop, self.gpu_worker)
+            if route == "cup-history":
+                return self.cup_history(job, stop)
             if route == "history":
                 return self.history(job, stop)
         raise ValueError("Unknown perception route")

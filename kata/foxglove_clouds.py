@@ -12,7 +12,16 @@ from policies.common.shared_memory import GLOBAL_HEADER, SLOT_HEADER, MAGIC, VER
 from kaina_policy.integrations.table_geometry import rotation_from_camera
 
 
-def latest_cloud(path, mount, previous, request=None):
+# Table anchor axes are depth, width and height above the centre of the top.
+# The 600 × 900 mm desk gets a 50 mm rim and room above it for the utensils.
+TABLE_MIN = np.array([-.35, -.50, -.05])
+TABLE_MAX = np.array([.35, .50, .35])
+
+
+def latest_cloud(path, mount, table, previous, request=None):
+    table = np.asarray(table, dtype=float)
+    if table.shape != (4,4) or not np.isfinite(table).all():
+        raise ValueError("机の姿勢を待っています")
     # multiprocessing.SharedMemory opens O_RDWR even for readers. ACCESS_READ also
     # works on the physical publisher's read-only Docker mount and cannot unlink it.
     with path.open("rb") as handle:
@@ -53,7 +62,7 @@ def latest_cloud(path, mount, previous, request=None):
                 raise ValueError("D435の新しい撮影フレームを待っています")
             if calibration.get("point_cloud_frame", "d435_color_optical_frame") != "d435_color_optical_frame":
                 raise ValueError("D435点群の光学座標系が一致しません")
-            key = session, sequence
+            key = session, sequence, table.tobytes()
             if key == previous:
                 return key, None
             stride = max(1, width//160)
@@ -64,10 +73,12 @@ def latest_cloud(path, mount, previous, request=None):
         raise ValueError("D435点群に対応するカラー画像を取得できません")
     valid = np.isfinite(optical).all(axis=-1) & (optical[:,:,2] >= .15) & (optical[:,:,2] <= 2.)
     xyz = optical[valid] @ mount[:3,:3].T + mount[:3,3]
-    packed = np.rint(xyz*1000).astype("<i2")
-    rgb = color[::stride,::stride,::-1][valid]
-    cloud = dict(count=len(xyz), xyz_mm_le=base64.b64encode(packed).decode(), rgb=base64.b64encode(rgb).decode())
-    return key, dict(session=str(session), sequence=str(sequence), timestamp_ns=str(stamp), cloud=cloud)
+    local = (xyz - table[:3,3]) @ table[:3,:3]
+    near = np.all((local >= TABLE_MIN) & (local <= TABLE_MAX), axis=1)
+    packed = np.rint(xyz[near]*1000).astype("<i2")
+    rgb = color[::stride,::stride,::-1][valid][near]
+    cloud = dict(count=len(packed), xyz_mm_le=base64.b64encode(packed).decode(), rgb=base64.b64encode(rgb).decode())
+    return key, dict(session=str(session), sequence=str(sequence), timestamp_ns=str(stamp), table=table.tolist(), cloud=cloud)
 
 
 class OperatorClouds:
@@ -82,7 +93,7 @@ class OperatorClouds:
         self.next_read = self.next_send = 0.
         self.packet = {}
 
-    def poll(self, channel, run, mode, frame):
+    def poll(self, channel, run, mode, frame, table):
         now = time.monotonic()
         rid = run.get("run_id")
         identity = (mode, rid)
@@ -106,7 +117,7 @@ class OperatorClouds:
                     last = json.loads(error.read_bytes())
                     if last["task"] == request["task"] and last["run_id"] == rid:
                         raise ValueError(last["error"])
-            key, packet = latest_cloud(self.shm / "kaina_d435_frames", self.mount, self.key, request)
+            key, packet = latest_cloud(self.shm / "kaina_d435_frames", self.mount, table, self.key, request)
             if packet:
                 self.packet = dict(packet, run_id=rid, mode=mode, frame=self.frame, source="d435_shared_memory")
                 self.next_send = 0.

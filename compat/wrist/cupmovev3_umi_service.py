@@ -46,7 +46,9 @@ class CupMoveUmiService:
             raise ValueError('The deployed UMI feedback contract differs from its manifest')
         self.visual, self.config = load_umi_encoder(ENCODER, 'cuda')
         from kata.trajectory.grasp_path import GraspPolicies
+        from kata.trajectory.cup_pick import CupPickPolicies
         self.grasps = GraspPolicies(self.visual, self.config, manifest['encoder_sha256'])
+        self.cup_picks = CupPickPolicies()
         self.cache = OrderedDict()
         self.lock = Lock()
         self.identity = dict(name=NAME, task='cupmovev3', schema=SCHEMA, action_steps=1, seed=INFERENCE_SEED, requires_visible_cup=True,
@@ -126,6 +128,12 @@ class CupMoveUmiService:
 
     def predict_grasp(self, config, target, observation, palms):
         return self._worker.submit(self.grasps.predict, config, target, observation, palms).result()
+
+    def prepare_cup(self, config, spec):
+        self._worker.submit(self.cup_picks.prepare, config, spec).result()
+
+    def predict_cup(self, config, spec, observation):
+        return self._worker.submit(self.cup_picks.predict, config, spec, observation).result()
 
     def infer(self, observation, context, *, timeout=None):
         start = perf_counter()

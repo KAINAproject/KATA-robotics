@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import one complete MCAP episode and both trained grasp policies into KATA."""
+"""Import one complete MCAP episode with the observations used by each grasp policy."""
 import argparse
 from hashlib import file_digest
 import json
@@ -29,7 +29,7 @@ def checked(path, expected):
     return path
 
 
-def import_episode(root, out, config):
+def import_episode(root, out, cup_asset, config):
     ref = config["reference"]
     source = root / "data/recordings" / ref["session"]
     document = read(checked(source / "manifest.json", ref["recording_manifest_sha256"]))
@@ -39,10 +39,12 @@ def import_episode(root, out, config):
         raise ValueError("Missing complete recording")
     first = segments[0]["first_timestamp_ns"]
     period = 10**9 // ref["fps"]
-    topics = {"/camera/wrist/" + spec["side"] + "/rgb": name for name, spec in config["grasps"].items()}
+    topics = {"/camera/wrist/left/rgb":"wrist_left", "/camera/wrist/right/rgb":"wrist_right"}
     bounds = {name: (first + spec.get("recorded_from_frame", spec["start_frame"]) * period - 350_000_000,
                      first + spec["end_frame"] * period + 450_000_000) for name, spec in config["grasps"].items()}
-    images = {name: {} for name in bounds}
+    paths = {name: {} for name,spec in config["grasps"].items() if spec["policy"] == "grasp_path"}
+    cup_bounds = [bounds[name] for name,spec in config["grasps"].items() if spec["policy"] == "cup_pick"]
+    cup_views = {camera:{} for camera in topics.values()}
     timed_joints, nearest = {}, {}
     clocks = {"/kaina/kainacommand/command": [], "/joint_states": []}
     codec = Ros2CdrCodec()
@@ -63,10 +65,16 @@ def import_episode(root, out, config):
                     if any(lo-50_000_000 <= stamp <= hi+50_000_000 for lo, hi in bounds.values()):
                         timed_joints[stamp] = codec.deserialize_joint_state(payload, KAINA_POLICY_JOINT_NAMES)["joint_positions"]
                 else:
-                    name = topics[connection.topic]
-                    lo, hi = bounds[name]
-                    if lo <= stamp <= hi:
-                        images[name][stamp] = bytes(codec.deserialize_compressed_image(payload)["data"])
+                    camera = topics[connection.topic]
+                    destinations = [images for name,images in paths.items()
+                                    if camera == "wrist_" + config["grasps"][name]["side"]
+                                    and bounds[name][0] <= stamp <= bounds[name][1]]
+                    if any(lo <= stamp <= hi for lo,hi in cup_bounds):
+                        destinations.append(cup_views[camera])
+                    if destinations:
+                        jpeg = bytes(codec.deserialize_compressed_image(payload)["data"])
+                        for images in destinations:
+                            images[stamp] = jpeg
     gaps = {}
     for topic, stamps in clocks.items():
         ordered = np.unique(stamps)
@@ -90,7 +98,18 @@ def import_episode(root, out, config):
              names=np.asarray(KAINA_COMMAND_NAMES))
     joint_ns = np.array(sorted(timed_joints))
     samples = np.array([timed_joints[t] for t in joint_ns])
-    for name, frames in images.items():
+    cup_joints = np.array([any(lo-50_000_000 <= stamp <= hi+50_000_000 for lo,hi in cup_bounds) for stamp in joint_ns])
+    cup_data = dict(origin_ns=first, joint_ns=joint_ns[cup_joints], joints=samples[cup_joints])
+    for camera, frames in cup_views.items():
+        stamps = sorted(frames)
+        if any(sum(lo <= t <= hi for t in stamps) < 4 for lo,hi in cup_bounds):
+            raise ValueError(f"Missing {camera} images in a cup grasp interval")
+        jpegs = [frames[t] for t in stamps]
+        cup_data[camera + "_ns"] = np.array(stamps)
+        cup_data[camera + "_offsets"] = np.cumsum([0]+[len(j) for j in jpegs])
+        cup_data[camera + "_jpegs"] = np.frombuffer(b"".join(jpegs), np.uint8)
+    np.savez(cup_asset, **cup_data)
+    for name, frames in paths.items():
         stamps, aligned, jpegs = [], [], []
         for stamp, jpeg in sorted(frames.items()):
             hi = int(np.searchsorted(joint_ns, stamp))
@@ -119,8 +138,21 @@ def main():
     with TemporaryDirectory(dir=dest.parent) as staging:
         out = Path(staging) / "bundle"
         out.mkdir()
-        manifest = import_episode(root, out, config)
+        cups = Path(staging) / "cup-pick"
+        cups.mkdir()
+        cup_asset = cups / "observations.npz"
+        manifest = import_episode(root, out, cup_asset, config)
+        cup_checksum = digest(cup_asset)
+        if cup_checksum != config["cup_pick"]["observation_sha256"]:
+            raise ValueError(f"Tea bowl recording checksum differs: {cup_checksum}")
         for name, spec in config["grasps"].items():
+            if spec["policy"] == "cup_pick":
+                side = spec["side"]
+                source = root / "outputs/wrist_dp" / config["cup_pick"]["training_run"] / side / "training/checkpoint"
+                (cups / side).mkdir()
+                for filename, key in (("wrist_dp.json", "metadata_sha256"), ("policy.pt", "checkpoint_sha256")):
+                    shutil.copyfile(checked(source / filename, spec[key]), cups / side / filename)
+                continue
             info = read(root / "outputs/wrist_dp" / spec["training_run"] / "inference.json")
             if (info["anchor_dp_io"] != anchor_grasp_io(spec["side"]) or info["output_shape"] != [10, 6]
                     or info["encoder_sha256"] != config["encoder_sha256"]):
@@ -136,9 +168,17 @@ def main():
             checked(dest / "manifest.json", digest(out / "manifest.json"))
             for name, checksum in manifest["sha256"].items():
                 checked(dest / name, checksum)
+            if (dest / cups.name).exists():
+                for file in cups.rglob("*"):
+                    if file.is_file():
+                        checked(dest / cups.name / file.relative_to(cups), digest(file))
+            else:
+                cups.replace(dest / cups.name)
         else:
+            cups.replace(out / cups.name)
             out.replace(dest)
-        print(f'{manifest["frames"]} frames, {len(manifest["parts"])} recording parts, manifest {digest(dest/"manifest.json")}')
+        print(f'{manifest["frames"]} frames, {len(manifest["parts"])} recording parts, '
+              f'manifest {digest(dest/"manifest.json")}, cup observations {cup_checksum}')
 
 
 if __name__ == "__main__":
