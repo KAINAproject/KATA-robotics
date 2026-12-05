@@ -56,11 +56,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     css +
     '</style><div class="app"><header><span class="brand">KATA</span><h1>' +
     name +
-    "</h1>" +
-    (record
-      ? ""
-      : '<div class="now" data-id="now" role="status"><small data-id="now-label">現在の動作</small><strong data-id="current">接続待ち</strong></div>') +
-    '<span class="mode"><i class="dot"></i><span data-id="mode">接続待ち</span></span></header>' +
+    '</h1><span class="mode"><i class="dot"></i><span data-id="mode">接続待ち</span></span></header>' +
     (record ? recording : inference) +
     "</div>";
   const get = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -165,19 +161,6 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     set("mode", fresh ? (status?.mode === "live" ? "実機接続" : "記録データ・ドライラン") : "接続待ち");
     const session = record ? status?.recording : status?.run,
       state = session?.state ?? "idle";
-    if (!record) {
-      const run = status?.run;
-      const running = fresh && state === "running";
-      get("now").classList.toggle("active", running);
-      set("now-label", running && run?.step ? "現在の動作　手順 " + run.step : "現在の動作");
-      const name =
-        run?.skill_name ??
-        calls.find((c) => !c.parent && c.step === run?.step && c.skill === run?.skill)?.name;
-      set(
-        "current",
-        !fresh ? "接続待ち" : running ? (name ?? run?.message ?? "準備中") : (states[state] ?? state),
-      );
-    }
     const active = (record ? ["recording", "saving"] : ["running", "stopping"]).includes(state);
     const tasks = status?.tasks ?? [];
     const key = JSON.stringify(tasks);
