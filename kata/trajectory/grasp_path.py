@@ -19,7 +19,7 @@ from kata import taught
 from kata.detection import ObservationUnavailable
 from kata.modules import step_dir
 from kata.motion_client import RemoteMotion
-from . import taught_replay
+from . import preview, taught_replay
 from .artifacts import boundary_result, save_arrays
 
 
@@ -167,6 +167,8 @@ def grasp(job, config, name, predict, stop):
         job.ask("begin-motion", segment_id=pending, label=name + "_grasp_dp",
                 times=[0.,period], commands=[current.tolist(),command.tolist()])
         current = command
+        preview.prediction(job, side, np.vstack([palms[-1, :3, 3], goals[:, :3, 3]]),
+                           observed["observed_ns"], reference_frame=frame)
         path_rows.append(predicted)
         rooted.append(goals)
         stamps.append(observed["stamps"])

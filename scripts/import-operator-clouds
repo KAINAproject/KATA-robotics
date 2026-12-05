@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Index real D435 RGB-D frames on the teaching clock for the Foxglove dry-run."""
+import argparse
+from hashlib import file_digest
+from io import BytesIO
+from itertools import groupby
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import cv2
+import numpy as np
+from rosbags.rosbag2 import Reader
+from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
+
+from kaina_policy.foreground_pointcloud import depth_rays
+
+STRIDE = 8
+
+RGB = "/camera/center/rgb"
+DEPTH = "/camera/center/depth/image_raw"
+
+
+def checksum(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def decode(pair, codec, calibration):
+    def message(topic):
+        connection, raw = pair[topic]
+        return codec.typestore.deserialize_cdr(raw, connection.msgtype)
+    rgb, depth = message(RGB), message(DEPTH)
+    intr = calibration["color_intrinsics"]
+    if ((depth.width, depth.height) != (intr["width"], intr["height"])
+            or depth.encoding.lower() not in {"mono16", "16uc1"}
+            or rgb.header.stamp.sec != depth.header.stamp.sec
+            or rgb.header.stamp.nanosec != depth.header.stamp.nanosec):
+        raise ValueError("D435 depth, color and calibration must describe the same capture")
+    pixels = np.ndarray((depth.height, depth.width), dtype=">u2" if depth.is_bigendian else "<u2",
+                        buffer=depth.data, strides=(depth.step, 2))
+    color = cv2.imdecode(np.asarray(rgb.data), cv2.IMREAD_COLOR)
+    if color is None or color.shape[:2] != pixels.shape:
+        raise ValueError("D435 color and depth have different dimensions")
+    sampled = np.ascontiguousarray(color[::STRIDE, ::STRIDE])
+    ok, jpeg = cv2.imencode(".jpg", sampled, [cv2.IMWRITE_JPEG_QUALITY, 96])
+    if not ok:
+        raise ValueError("Could not encode the display frame")
+    return pixels[::STRIDE, ::STRIDE].astype("<u2").tobytes() + jpeg.tobytes()
+
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("session", type=Path)
+    cli.add_argument("assets", type=Path, help="reference assets directory containing the D435 mount")
+    cli.add_argument("profile", type=Path)
+    args = cli.parse_args()
+    profile = json.loads(args.profile.read_bytes())
+    ref = profile["reference"]
+    session = json.loads((args.session / "manifest.json").read_bytes())
+    if "episode" in ref:
+        expected_manifest, episode = ref["recording_manifest_sha256"], ref["episode"]
+        fps = ref["fps"]
+    else:
+        bundled = json.loads((args.assets / Path(ref["bundle"]).name).read_bytes())
+        expected_manifest, episode = bundled["source_manifest_sha256"], ref["episode_index"]
+        fps = bundled["fps"]
+    if checksum(args.session / "manifest.json") != expected_manifest or not session["clean_shutdown"]:
+        raise ValueError("Recording differs from the teaching profile")
+    segments = sorted((s for s in session["segments"] if s["episode_index"] == episode),
+                      key=lambda s: s["first_timestamp_ns"])
+    origin = segments[0]["first_timestamp_ns"]
+    mount_name = Path(ref.get("robot_camera_prior", "d435_mount.json")).name
+    prior = json.loads((args.assets / mount_name).read_bytes())
+    camera = session["runtime_config"]["foxglove"]["robot_visualization"]["cameras"]["d435"]
+    if camera["down_deg"] != prior["camera"]["downDeg"]:
+        raise ValueError("Recorded D435 tilt differs from the robot mount")
+    if prior["coordinate_frame"] != profile["ee_frame"]:
+        raise ValueError("D435 and robot frames differ")
+    calibration = session["cameras"]["d435"]["calibration"]
+    if calibration["recorded_depth_alignment"] != "color":
+        raise ValueError("Expected color-aligned D435 depth")
+    codec = Ros2CdrCodec()
+    cv2.setNumThreads(1)
+    dest = args.assets / "operator-scenes"
+    dest.mkdir(exist_ok=True)
+    archive = args.profile.stem + ".zip"
+    with TemporaryDirectory(dir=dest) as tmp:
+        path = Path(tmp) / archive
+        last_bucket = -1
+        count = 0
+        with ZipFile(path, "w", compression=ZIP_DEFLATED, compresslevel=1) as out:
+            rays = depth_rays(calibration, stride=STRIDE)
+            encoded = BytesIO()
+            np.save(encoded, rays)
+            out.writestr("rays.npy", encoded.getvalue())
+            intr = dict(calibration["color_intrinsics"], width=rays.shape[1], height=rays.shape[0])
+            for key in ("ppx", "ppy", "fx", "fy"):
+                intr[key] /= STRIDE
+            display_calibration = dict(color_intrinsics=intr, depth_scale=calibration["depth_scale"],
+                                       recorded_depth_alignment="color", point_cloud_frame="d435_color_optical_frame")
+            for seg in segments:
+                bag = args.session / seg["name"]
+                if checksum(bag / (bag.name + ".mcap")) != seg["sha256"]:
+                    raise ValueError(f"Changed recording part {bag.name}")
+                with Reader(bag) as reader:
+                    streams = [c for c in reader.connections if c.topic in {RGB, DEPTH}]
+                    for stamp, rows in groupby(reader.messages(streams), key=lambda row:row[1]):
+                        bucket = (stamp - origin) // 200_000_000
+                        if bucket <= last_bucket:
+                            continue
+                        pair = {conn.topic:(conn, raw) for conn, _, raw in rows}
+                        if len(pair) != 2:
+                            continue
+                        out.writestr(f"{stamp}.rgbd", decode(pair, codec, calibration))
+                        last_bucket = bucket
+                        count += 1
+                print(bag.name, count, flush=True)
+            if count < 2:
+                raise ValueError("Recording has no D435 frame sequence")
+            out.writestr("index.json", json.dumps(dict(task=args.profile.stem, frame=profile["ee_frame"],
+                         fps=fps, origin_ns=origin, session=session["session_id"], episode=episode,
+                         calibration=display_calibration, manifest_sha256=expected_manifest, parts=[s["sha256"] for s in segments])))
+        path.replace(dest / archive)
+    print(archive, count, "D435 frames", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -155,7 +155,8 @@ class MotionSession:
                     speed = home_speed(self.stream.settings) if label.startswith("home") else None
                     measured = self.stream.send(target, deadline, speed=speed)
                     stamp = time.monotonic_ns()
-                    journal.record(label, target, measured)
+                    journal.record(label, target, measured, segment_id=segment["key"] if segment else None,
+                                   elapsed=elapsed if segment else None)
                     if self.recorded:
                         self.on_joint(dict(_event_type="joint_state", joint_state_received_monotonic_ns=stamp,
                                            joint_positions=target.tolist()))

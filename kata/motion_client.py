@@ -42,16 +42,19 @@ class RemoteMotion:
         result[..., FINGER_JOINTS] = self.fingers
         return result
 
-    def segment(self, label, commands, times, *, settle=0., until=None):
+    def segment(self, label, commands, times, *, settle=0., until=None, first_frame=None):
         self.check()
         commands = self.apply_fingers(np.asarray(commands))
         times = np.asarray(times, dtype=float)
         first = float(times[0])
         relative = times - first
+        query = dict(segment_id=str(uuid4()))
+        if first_frame is not None or self.job.get("operation") == "home":
+            from .trajectory.preview import section
+            section(self.job, query["segment_id"], relative, commands, first_frame)
         if settle > 0:
             relative = np.r_[relative, relative[-1] + settle]
             commands = np.vstack([commands, commands[-1]])
-        query = dict(segment_id=str(uuid4()))
         segment = dict(query, commands=commands.tolist(), times=relative.tolist(), label=label)
         reached = False
         if until is None:

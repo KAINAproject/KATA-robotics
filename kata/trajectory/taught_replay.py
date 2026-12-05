@@ -69,5 +69,5 @@ def replay(job, config, stop):
     section[:count] += (1-t*t*(3-2*t))[:, None] * (q-section[0])
     section[0] = q
     motion = RemoteMotion.for_skill(job, stop)
-    motion.segment("taught_reference", section, times[first:last+1])
+    motion.segment("taught_reference", section, times[first:last+1], first_frame=first)
     return boundary_result(job, motion, first, last, "last_motion")

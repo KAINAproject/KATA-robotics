@@ -58,9 +58,9 @@ class Client:
         assert receipt["ok"], receipt
         return receipt["run_id"]
 
-    def start(self, action):
+    def start(self, action, task="sadocupyakan-v2"):
         rid = str(uuid4())
-        assert self.call(action,dict(task="sadocupyakan-v2",request_id=rid)) == rid
+        assert self.call(action,dict(task=task,request_id=rid)) == rid
         return rid
 
     def state(self, key, rid):
@@ -89,7 +89,7 @@ def inference(c):
     c.wait(lambda:c.state("run",rid) == "complete")
     print("home",rid,flush=True)
     rid = c.start("inference/start")
-    c.wait(lambda:c.latest.get("scene",{}).get("run_id")==rid and len(c.latest["scene"]["trail"])>3)
+    c.wait(lambda:c.latest.get("scene",{}).get("run_id")==rid and len(c.latest["scene"]["plan"])>3)
     c.call("inference/stop",dict(run_id=rid))
     c.wait(lambda:c.state("run",rid) == "stopped")
     print("stopped",rid,flush=True)
@@ -100,27 +100,78 @@ def inference(c):
     assert data["run_id"] == rid and len(data["measured"]) == 38 and len(data["targets"]) == 2 and len(data["table"]) == 4
     calls = c.latest["skills"]["calls"]
     assert len([s for s in calls if s["parent"] is None and s["step"]>0]) == 14
-    assert len(data["trail"]) > 20 and len(data["plan"]) > 10
+    c.wait(lambda:not c.latest["scene"]["plan"] and not c.latest["scene"].get("prediction"))
     c.wait(lambda:c.latest.get("perception",{}).get("run_id")==rid and c.latest["perception"].get("phase")=="handover")
     obs=c.latest["perception"]
-    cloud=obs["cloud"]
-    assert len(base64.b64decode(cloud["rgb"]))==3*cloud["count"]
-    points=list(struct.iter_unpack("<hhh",base64.b64decode(cloud["xyz_mm_le"])))
-    assert len(points)==cloud["count"] and len(points)>1000
     obj,=obs["objects"]
     lo,hi=obj["bounds_m"]
     assert obj["id"]=="handover_cup" and all(a<=p<=b for a,p,b in zip(lo,obj["position_m"],hi))
-    assert sum(all(a<=v/1000<=b for a,v,b in zip(lo,pt,hi)) for pt in points)>10
-    print(json.dumps(dict(observation=obs["timestamp_ns"], points=len(points), cup=obj["position_m"])),flush=True)
-    print(json.dumps(dict(run=rid, calls=len(calls), trail=len(data["trail"]), plan=len(data["plan"]),
+    c.wait(lambda: c.latest.get("cloud",{}).get("run_id")==rid and "cloud" in c.latest["cloud"])
+    packet = c.latest["cloud"]
+    check_cloud(packet)
+    print(json.dumps(dict(run=rid,calls=len(calls),points=packet["cloud"]["count"],
                           io=c.latest["status"]["run"].get("io"))),flush=True)
+
+
+def check_cloud(packet):
+    cloud = packet["cloud"]
+    assert packet["source"] == "d435_shared_memory" and cloud["count"] > 1000
+    assert len(base64.b64decode(cloud["rgb"])) == 3 * cloud["count"]
+    assert len(base64.b64decode(cloud["xyz_mm_le"])) == 6 * cloud["count"]
+
+
+def complete_teaching(c):
+    from collections import defaultdict
+    rid = c.start("inference/start", "sadocomplete")
+    print("sadocomplete", rid, flush=True)
+    predictions, captures, endpoints, first_frames = defaultdict(set), defaultdict(set), {}, {}
+    last_cloud = last_step = None
+    deadline = time.monotonic() + 360
+    while time.monotonic() < deadline:
+        c.pump(max(.1, deadline-time.monotonic()))
+        run = c.latest.get("status",{}).get("run",{})
+        scene = c.latest.get("scene",{})
+        if run.get("run_id") != rid or scene.get("run_id") != rid:
+            continue
+        assert run["state"] not in {"error","interrupted","stopped"}, run
+        assert not scene.get("fault") and not scene["trail"], scene.get("fault")
+        step = scene.get("step")
+        if step != last_step:
+            print("step", step, run.get("skill_name"), flush=True)
+            last_step = step
+        plan, forecast = scene["plan"], scene.get("prediction")
+        if step in (3,5,7) and plan:
+            assert not forecast
+            end = endpoints.setdefault(step, plan[-1])
+            assert end == plan[-1]
+            first_frames.setdefault(step, set()).add(tuple(plan[0][0]))
+        if step in (4,6):
+            assert not plan
+            if forecast:
+                assert forecast["side"] == ("left" if step==4 else "right")
+                assert len(forecast["points"]) == 11
+                predictions[step].add(tuple(tuple(p) for p in forecast["points"]))
+        packet = c.latest.get("cloud", {})
+        if packet.get("run_id") == rid and "cloud" in packet and packet["timestamp_ns"] != last_cloud:
+            check_cloud(packet)
+            last_cloud = packet["timestamp_ns"]
+            captures[step].add(hash(packet["cloud"]["xyz_mm_le"]))
+        if run["state"] == "complete" and not plan and not forecast:
+            break
+    else:
+        raise TimeoutError(rid)
+    assert all(len(first_frames.get(step, ())) > 5 for step in (3,5,7))
+    assert all(len(predictions[step]) > 4 for step in (4,6))
+    assert all(len(captures[step]) > 4 for step in (3,4,5,6,7))
+    assert run["io"]["robot_commands_sent"] is False
+    print(json.dumps(dict(run=rid,clouds={k:len(v) for k,v in captures.items()},predictions={k:len(v) for k,v in predictions.items()},io=run["io"])),flush=True)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("url")
-    p.add_argument("exercise",choices=("teaching","inference"))
+    p.add_argument("exercise",choices=("teaching","inference","sadocomplete"))
     opts = p.parse_args()
     with connect(opts.url,subprotocols=["foxglove.sdk.v1","foxglove.websocket.v1"],max_size=1<<24) as sock:
         client = Client(sock)
-        (teaching if opts.exercise == "teaching" else inference)(client)
+        {"teaching":teaching,"inference":inference,"sadocomplete":complete_teaching}[opts.exercise](client)

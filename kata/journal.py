@@ -15,11 +15,11 @@ class CommandJournal:
         self.worker = Thread(target=self._write, name="kata-command-log")
         self.worker.start()
 
-    def record(self, phase, target, measured):
+    def record(self, phase, target, measured, *, segment_id=None, elapsed=None):
         if self.error is not None:
             raise RuntimeError("Command log failed") from self.error
         try:
-            self.queue.put_nowait((time.monotonic_ns(), phase, target.copy(), measured.copy()))
+            self.queue.put_nowait((time.monotonic_ns(), phase, target.copy(), measured.copy(), segment_id, elapsed))
         except Full as exc:
             raise RuntimeError("Command log writer fell behind 250 samples") from exc
 
@@ -27,9 +27,11 @@ class CommandJournal:
         try:
             with self.file:
                 while (sample := self.queue.get()) is not None:
-                    stamp, phase, target, measured = sample
+                    stamp, phase, target, measured, segment_id, elapsed = sample
                     row = dict(monotonic_ns=str(stamp), phase=phase, command=target.tolist(),
                                measured=measured.tolist())
+                    if segment_id is not None:
+                        row.update(segment_id=segment_id, elapsed=elapsed)
                     if self.solver is not None:
                         label = "table" if self.frame == "table_center_900x600_v1" else "root"
                         row["ee_frame"] = self.frame

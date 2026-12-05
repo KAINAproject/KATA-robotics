@@ -15,7 +15,7 @@ import numpy as np
 from policies.reference_replay.live import LiveCameras
 from .scene import capture_cup
 from .grasp_observation import GraspMasks
-from .operator_observation import camera_mount, observation, publish, record_view
+from .operator_observation import camera_mount, detection_view, publish, record_view
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
 from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
 from .detection import ObservationUnavailable
@@ -122,6 +122,7 @@ class Perception:
                 if (packet["source_mcap_sha256"] != ref["reference_episode"]["source_mcap_sha256"]
                         or packet["timestamp_ns"] != str(frame["timestamp_ns"]) or packet["frame"] != config["ee_frame"]):
                     raise ValueError("表示用点群の参照エピソードまたは時刻が一致しません")
+                packet.pop("cloud", None)
                 for obj in packet["objects"]:
                     obj["planning_position_m"] = anchors[obj["id"]][:3,3].tolist()
                 return packet
@@ -131,7 +132,7 @@ class Perception:
             mount = camera_mount(config, ASSETS)
             def store_observation(frame, result):
                 nonlocal view
-                view = record_view(job, phase, frame, lambda: observation(frame, mount, config["ee_frame"], result, handover))
+                view = record_view(job, phase, frame, lambda: detection_view(frame, config["ee_frame"], result, handover))
             with closing(LiveCameras(config["cameras"])) as cam:
                 capture, (anchors, quality) = capture_cup(config, cam, mount, stop, after, handover=handover,
                                                           session=previous["frame"]["session_id"] if previous else None,

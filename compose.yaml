@@ -11,6 +11,17 @@ x-module: &module
     start_period: 90s
     retries: 6
 services:
+  camera-replay:
+    image: kata-camera-d435:aa85055d1e4a
+    pull_policy: never
+    init: true
+    network_mode: none
+    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    entrypoint: ["python", "-B", "/app/recorded_d435.py"]
+    volumes:
+      - ./kata/recorded_d435.py:/app/recorded_d435.py:ro
+      - ./assets/reference/operator-scenes:/reference/operator-scenes:ro
+      - replay-frames:/dev/shm
   perception:
     <<: *module
     networks: [vision]
@@ -79,6 +90,7 @@ services:
     networks: [phone, operator]
     ports: ["${KATA_WEB_IP:-127.0.0.1}:${KATA_FOXGLOVE_PORT:-18992}:8765"]
     volumes:
+      - replay-frames:/dev/shm
       - ./library:/kata/library:ro
       - ./assets/reference:/reference:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs:ro
@@ -103,3 +115,10 @@ networks:
   wrist: {internal: true}
   motion: {internal: true}
   phone: {}
+volumes:
+  replay-frames:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=32m,mode=1777

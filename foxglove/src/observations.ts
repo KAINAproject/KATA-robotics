@@ -1,5 +1,5 @@
 import * as T from "three";
-import type { ObservedObject, PerceptionData } from "./types";
+import type { CloudData, ObservedObject } from "./types";
 
 const detectionColor = 0xb4f26f;
 const linear = Float32Array.from(
@@ -80,8 +80,10 @@ export class ObservationLayer {
   }
 
   clear() {
-    this.points.geometry.dispose();
-    this.points.geometry = new T.BufferGeometry();
+    this.setCloud();
+    this.setObjects([]);
+  }
+  setObjects(objects: ObservedObject[]) {
     for (const child of [...this.markers.children]) {
       child.traverse((node) => {
         const mesh = node as T.Mesh;
@@ -94,13 +96,15 @@ export class ObservationLayer {
       });
       this.markers.remove(child);
     }
+    for (const obj of objects) this.markers.add(detection(obj));
   }
-  set(data: PerceptionData) {
-    this.clear();
-    if (data.cloud) {
-      const packed = decode(data.cloud.xyz_mm_le),
-        rgb = decode(data.cloud.rgb),
-        count = data.cloud.count;
+  setCloud(cloud?: CloudData["cloud"]) {
+    this.points.geometry.dispose();
+    this.points.geometry = new T.BufferGeometry();
+    if (cloud) {
+      const packed = decode(cloud.xyz_mm_le),
+        rgb = decode(cloud.rgb),
+        count = cloud.count;
       if (!Number.isInteger(count) || count < 0 || packed.length !== count * 6 || rgb.length !== count * 3)
         throw Error("点群の点数とデータ長が一致しません");
       const words = new DataView(packed.buffer);
@@ -113,6 +117,5 @@ export class ObservationLayer {
       this.points.geometry.setAttribute("position", new T.BufferAttribute(xyz, 3));
       this.points.geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
     }
-    for (const obj of data.objects) this.markers.add(detection(obj));
   }
 }

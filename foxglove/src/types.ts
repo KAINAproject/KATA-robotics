@@ -1,7 +1,16 @@
 import type { EEPair, XYZ } from "./model";
 
 export const TOPIC = "/kata/operator/";
-export type Run = { run_id?: string; state: string; message?: string; task?: string; action?: string };
+export type Run = {
+  run_id?: string;
+  state: string;
+  message?: string;
+  task?: string;
+  action?: string;
+  step?: number;
+  skill?: string;
+  skill_name?: string;
+};
 export type Recording = Run & {
   counts?: Record<string, number>;
   dropped?: Record<string, number>;
@@ -38,7 +47,13 @@ export type SceneData = {
   joint_source: string;
   table_source: string;
   targets: EEPair | [];
-  trail: EEPair[];
+  prediction?: {
+    side: "right" | "left";
+    points: XYZ[];
+    timestamp_ns: string;
+    fixture?: boolean;
+  } | null;
+  step?: number;
   plan: EEPair[];
 };
 export const states: Record<string, string> = {
@@ -62,6 +77,14 @@ export interface ObservedObject {
   bounds_m: [XYZ, XYZ];
   planning_position_m?: XYZ;
 }
+export type CloudData = {
+  run_id?: string;
+  session?: string;
+  timestamp_ns?: string;
+  mode: string;
+  cloud?: { count: number; xyz_mm_le: string; rgb: string };
+  error?: string;
+};
 export interface PerceptionData {
   run_id?: string;
   frame?: string;
@@ -70,7 +93,6 @@ export interface PerceptionData {
   step?: number;
   mode: string;
   phase: string;
-  cloud?: { count: number; xyz_mm_le: string; rgb: string };
   objects: ObservedObject[];
   error?: string;
 }

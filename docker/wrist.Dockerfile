@@ -11,7 +11,7 @@ COPY --from=replay /app/deployments/anchorreplay/KAINA_metal_v4.urdf /app/deploy
 COPY --from=replay /app/kaina_policy/foreground_pointcloud.py /project/kaina_policy/
 COPY --from=replay /app/kaina_policy/integrations/ros2_cdr.py /project/kaina_policy/integrations/
 COPY kata/__init__.py kata/taught.py kata/modules.py kata/skill_dialog.py kata/http_client.py kata/detection.py kata/motion_client.py /kata/kata/
-COPY kata/trajectory/__init__.py kata/trajectory/artifacts.py kata/trajectory/taught_replay.py kata/trajectory/grasp_path.py kata/trajectory/wrist_dp.py /kata/kata/trajectory/
+COPY kata/trajectory/__init__.py kata/trajectory/preview.py kata/trajectory/artifacts.py kata/trajectory/taught_replay.py kata/trajectory/grasp_path.py kata/trajectory/wrist_dp.py /kata/kata/trajectory/
 COPY compat/replay/cupmovev3_umi_contract.py compat/replay/pick_place_phases.py compat/replay/pinocchio_ik.py compat/replay/visual_servo_dp.py compat/replay/segments.py /project/policies/reference_replay/
 COPY vendor/policies /project/policies
 COPY vendor/kaina_policy /project/kaina_policy

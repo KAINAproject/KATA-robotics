@@ -52,6 +52,7 @@ flowchart TB
             dp["wrist-dp<br/>カップ補正・やかんと茶巾の把持接近DP"]
         end
         io["robot-io<br/>50 Hz の補間・送信"]
+        replayCam["camera-replay<br/>ドライランの教示カメラ"]
         subgraph cameras["カメラ取得 / 実機モード"]
             d435["d435"]
             gemini["gemini"]
@@ -59,6 +60,9 @@ flowchart TB
             wr["wrist-right"]
         end
     end
+    d435 -->|共有メモリのXYZ・カラー| bridge
+    replayCam -->|ドライランの同形式共有メモリ| bridge
+    bridge -->|教示の再生位置| replayCam
     inferencePanel <-->|推論操作・関節・EE・観測点群・認識位置| bridge
     recordingPanel <-->|教示録画の操作・保存結果| bridge
     bridge <-->|推論・教示録画の操作と状態| executor
@@ -128,6 +132,7 @@ Foxglove の推論ページまたはスマホのタスク欄で「通しのお�
 
 ```bash
 PYTHONPATH="$HOME/kaina-policy-platform" "$HOME/kaina-policy-platform/.venv/bin/python" scripts/import-sadocomplete "$HOME/kaina-policy-platform"
+PYTHONPATH="$PWD:$HOME/kaina-policy-platform" "$HOME/kaina-policy-platform/.venv/bin/python" scripts/import-operator-clouds "$HOME/kaina-policy-platform/data/recordings/sadoCompletev0.1" assets/reference library/profiles/sadocomplete.json
 ```
 
 ## タスクとスキルの追加

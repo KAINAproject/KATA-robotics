@@ -22,6 +22,11 @@ x-wrist-camera: &wrist-camera
   entrypoint: ["python", "-m", "kata.wrist_camera"]
 
 services:
+  camera-replay:
+    profiles: [recorded-only]
+  foxglove:
+    volumes:
+      - camera-frames:/dev/shm:ro
   d435:
     <<: *usb-camera
     image: kata-camera-d435:aa85055d1e4a

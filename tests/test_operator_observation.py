@@ -50,7 +50,8 @@ class OperatorObservationTest(TestCase):
             channel=Mock()
             view=OperatorObservations(root,root)
             view.poll(channel,{"run_id":rid},"live")
-            self.assertEqual(channel.log.call_args.args[0]["cloud"]["count"],4)
+            self.assertEqual(channel.log.call_args.args[0]["objects"],[{"id":"right_cup"}])
+            self.assertNotIn("cloud",channel.log.call_args.args[0])
             view.poll(channel,{"run_id":str(uuid4())},"live")
             latest=channel.log.call_args.args[0]
             self.assertEqual(latest["objects"],[])

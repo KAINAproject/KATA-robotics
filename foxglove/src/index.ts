@@ -1,18 +1,19 @@
 import type { ExtensionContext, PanelExtensionContext } from "@foxglove/extension";
 import { RobotScene } from "./scene";
 import { css } from "./style";
-import { Call, PerceptionData, SceneData, Status, TOPIC, states } from "./types";
+import { Call, CloudData, PerceptionData, SceneData, Status, TOPIC, states } from "./types";
 
 const inference = `<div class="workspace"><section class="viewport">
-  <div class="bar"><h2>ロボットと指令軌跡</h2><button class="small" data-id="view">視点を戻す</button></div>
+  <div class="bar"><h2>ロボットと次の動作</h2><button class="small" data-id="view">視点を戻す</button></div>
   <div class="canvas" data-id="canvas"></div>
-  <div class="leg"><span><i></i>右 EE</span><span><i class="left"></i>左 EE</span><span>淡線：計画　実線：指令　点：目標</span></div>
+  <div class="leg"><span data-id="reference-legend" hidden><i></i>右手 <i class="left"></i>左手</span>
+  <span data-id="dp-legend" hidden><i class="dp"></i>DP 予測</span><span data-id="path-label">軌跡待ち</span></div>
   <div class="leg layers"><label><input data-id="cloud" type="checkbox" checked> D435 点群</label>
   <label><input data-id="objects" type="checkbox" checked> 物体の認識位置</label><span data-id="observation">観測待ち</span></div>
   <div class="leg" data-id="coordinates" hidden></div><div class="leg" data-id="origin">座標を待っています</div></section>
   <div class="rail"><section class="history"><div class="bar"><h2>スキル呼び出し <small data-id="total"></small></h2>
   <label><input type="checkbox" data-id="children"> 子スキル</label></div>
-  <ol data-id="list" aria-label="スキルの呼び出し順"></ol><p class="empty" data-id="empty">呼び出しを待っています</p></section>
+  <ol data-id="list" aria-label="スキル呼び出し履歴（最新順）"></ol><p class="empty" data-id="empty">呼び出しを待っています</p></section>
   <section class="control"><div class="state"><h2>推論操作</h2><span class="pill" data-id="state">待機中</span></div>
   <label class="task">タスク<select data-id="task"></select></label>
   <div class="actions"><button data-act="home">初期位置移動</button><button class="primary" data-act="start">推論開始</button>
@@ -55,7 +56,11 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     css +
     '</style><div class="app"><header><span class="brand">KATA</span><h1>' +
     name +
-    '</h1><span class="mode"><i class="dot"></i><span data-id="mode">接続待ち</span></span></header>' +
+    "</h1>" +
+    (record
+      ? ""
+      : '<div class="now" data-id="now" role="status"><small data-id="now-label">現在の動作</small><strong data-id="current">接続待ち</strong></div>') +
+    '<span class="mode"><i class="dot"></i><span data-id="mode">接続待ち</span></span></header>' +
     (record ? recording : inference) +
     "</div>";
   const get = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -70,7 +75,8 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     scene: RobotScene | undefined,
     calls: Call[] = [],
     busy = false,
-    lastBeat = 0;
+    lastBeat = 0,
+    wasFresh = false;
   let listKey = "",
     sceneKey = "",
     tasksKey = "",
@@ -91,7 +97,8 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
         return [count, dep];
       })
     : [];
-  let observationKey = "";
+  let observationKey = "",
+    cloudKey = "";
   if (!record) {
     try {
       scene = new RobotScene(get("canvas"), (msg) => {
@@ -119,9 +126,10 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     if (signature === listKey) return;
     listKey = signature;
     const ol = get("list"),
-      follow = status?.run?.state === "running" && ol.scrollHeight - ol.clientHeight - ol.scrollTop <= 10;
+      previousTop = ol.scrollTop,
+      previousHeight = ol.scrollHeight;
     const frag = document.createDocumentFragment();
-    for (const call of list) {
+    for (const call of [...list].reverse()) {
       const row = document.createElement("li"),
         t = document.createElement("time"),
         detail = document.createElement("div");
@@ -142,12 +150,14 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
       frag.append(row);
     }
     ol.replaceChildren(frag);
-    if (follow) ol.scrollTop = ol.scrollHeight;
+    ol.scrollTop = previousTop <= 10 ? 0 : previousTop + ol.scrollHeight - previousHeight;
     get("empty").hidden = !!list.length;
     set("total", list.length ? "(" + list.length + ")" : "");
   }
   function drawStatus() {
     const fresh = Date.now() - lastBeat < 3300 && !!status?.online;
+    if (!record && wasFresh && !fresh) resetInference();
+    wasFresh = fresh;
     const control = fresh && typeof ctx.callService === "function";
     const app = root.querySelector(".app")!;
     app.classList.toggle("online", fresh);
@@ -155,6 +165,19 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     set("mode", fresh ? (status?.mode === "live" ? "実機接続" : "記録データ・ドライラン") : "接続待ち");
     const session = record ? status?.recording : status?.run,
       state = session?.state ?? "idle";
+    if (!record) {
+      const run = status?.run;
+      const running = fresh && state === "running";
+      get("now").classList.toggle("active", running);
+      set("now-label", running && run?.step ? "現在の動作　手順 " + run.step : "現在の動作");
+      const name =
+        run?.skill_name ??
+        calls.find((c) => !c.parent && c.step === run?.step && c.skill === run?.skill)?.name;
+      set(
+        "current",
+        !fresh ? "接続待ち" : running ? (name ?? run?.message ?? "準備中") : (states[state] ?? state),
+      );
+    }
     const active = (record ? ["recording", "saving"] : ["running", "stopping"]).includes(state);
     const tasks = status?.tasks ?? [];
     const key = JSON.stringify(tasks);
@@ -255,8 +278,34 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
         }
       }
     };
+  function resetPath() {
+    sceneKey = "";
+    scene?.clearMotion();
+    set("path-label", "軌跡待ち");
+    get("reference-legend").hidden = get("dp-legend").hidden = true;
+  }
+  function resetInference() {
+    calls = [];
+    cloudKey = observationKey = sceneKey = "";
+    scene?.clear();
+    scene?.showCloud();
+    scene?.showObjects([]);
+    get("list").scrollTop = 0;
+    renderCalls();
+    set("observation", "点群待ち");
+    set("path-label", "軌跡待ち");
+    get("reference-legend").hidden = get("dp-legend").hidden = get("coordinates").hidden = true;
+  }
+  function captureTime(stamp: string) {
+    const ms = Number(BigInt(stamp) / 1_000_000n);
+    return (
+      new Date(ms).toLocaleTimeString("ja-JP", { hour12: false }) + "." + String(ms % 1000).padStart(3, "0")
+    );
+  }
   ctx.subscribe(
-    (record ? ["status"] : ["status", "skills", "scene", "perception"]).map((n) => ({ topic: TOPIC + n })),
+    (record ? ["status"] : ["status", "skills", "scene", "perception", "cloud"]).map((n) => ({
+      topic: TOPIC + n,
+    })),
   );
   ctx.watch("currentFrame");
   ctx.watch("didSeek");
@@ -268,34 +317,46 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
       if (event.didSeek) {
         status = undefined;
         lastBeat = 0;
-        sceneKey = "";
-        calls = [];
-        scene?.clear();
-        if (!record) {
-          observationKey = "";
-          scene?.showObservation();
-          set("observation", "観測待ち");
-          get("coordinates").hidden = true;
-        }
-        if (!record) renderCalls();
+        if (!record) resetInference();
       }
       for (const msg of event.currentFrame ?? []) {
         if (msg.topic === TOPIC + "status") {
           const next = msg.message as Status;
           if (!record && next.online && next.run?.run_id !== status?.run?.run_id) {
-            scene?.showObservation();
-            observationKey = "";
-            set("observation", "観測待ち");
-            get("coordinates").hidden = true;
+            resetInference();
+          } else if (
+            !record &&
+            (next.run?.step !== status?.run?.step || next.run?.state !== status?.run?.state)
+          ) {
+            resetPath();
           }
           status = next;
           lastBeat = Date.now();
         }
         if (msg.topic === TOPIC + "skills" && !record) {
-          const data = msg.message as { calls: Call[] };
-          if (!data.calls.length || calls[0]?.id !== data.calls[0]?.id) get("list").scrollTop = 0;
+          const data = msg.message as { run_id?: string; calls: Call[] };
+          if (status?.run?.run_id && data.run_id !== status.run.run_id) continue;
           calls = data.calls;
           renderCalls();
+        }
+        if (msg.topic === TOPIC + "cloud" && !record) {
+          const data = msg.message as CloudData;
+          if (status?.run?.run_id && data.run_id !== status.run.run_id) continue;
+          const key = JSON.stringify([data.run_id, data.session, data.timestamp_ns, data.error]);
+          if (key !== cloudKey) {
+            cloudKey = key;
+            scene?.showCloud(data.cloud);
+            set(
+              "observation",
+              data.cloud && data.timestamp_ns
+                ? [
+                    data.mode === "live" ? "ライブ" : "教示録画",
+                    captureTime(data.timestamp_ns),
+                    data.cloud.count.toLocaleString() + " 点",
+                  ].join(" · ")
+                : (data.error ?? "点群待ち"),
+            );
+          }
         }
         if (msg.topic === TOPIC + "perception" && !record) {
           const data = msg.message as PerceptionData;
@@ -303,29 +364,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
           const key = JSON.stringify([data.run_id, data.step, data.phase, data.timestamp_ns, data.error]);
           if (key !== observationKey) {
             observationKey = key;
-            scene?.showObservation(data);
-            const phases: Record<string, string> = {
-              initial: "初回観測",
-              verified: "再観測",
-              handover: "受け渡し観測",
-              reference: "参照録画",
-            };
-            const stamp = data.timestamp_ns
-              ? new Date(Number(BigInt(data.timestamp_ns) / 1_000_000n)).toLocaleTimeString("ja-JP", {
-                  hour12: false,
-                })
-              : "";
-            const text = data.cloud
-              ? [
-                  phases[data.phase] ?? data.phase,
-                  stamp,
-                  data.cloud.count.toLocaleString() + " 点",
-                  data.objects.length ? "" : "物体未検出",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "観測待ち";
-            set("observation", data.error ? "点群取得エラー　" + data.error : text);
+            scene?.showObjects(data.objects);
             const coords = data.objects
               .map((obj) => obj.label + "　XYZ (m)　" + obj.position_m.map((n) => n.toFixed(3)).join(" / "))
               .join("　");
@@ -333,29 +372,43 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
               .filter((obj) => obj.planning_position_m)
               .map((obj) => obj.planning_position_m!.map((n) => n.toFixed(3)).join(" / "))
               .join("　");
-            set("coordinates", coords + (plan ? "　·　ドライラン計画入力　" + plan : ""));
+            set(
+              "coordinates",
+              (data.timestamp_ns ? "最終観測 " + captureTime(data.timestamp_ns) + "　" : "") +
+                coords +
+                (plan ? "　·　ドライラン計画入力　" + plan : ""),
+            );
             get("coordinates").hidden = !coords;
           }
         }
         if (msg.topic === TOPIC + "scene" && !record) {
           const data = msg.message as SceneData & { fault?: string };
+          if (status?.run?.run_id && data.run_id !== status.run.run_id) continue;
+          if (status?.run && data.step !== status.run.step && !data.fault) continue;
           if (data.fault) {
             scene?.clear();
             sceneKey = "";
+            get("reference-legend").hidden = get("dp-legend").hidden = true;
+            set("path-label", "軌跡待ち");
             set("origin", "軌跡の読み込みエラー　" + data.fault);
             continue;
           }
-          const key = JSON.stringify([
-            data.run_id,
-            data.measured,
-            data.targets,
-            data.table_source,
-            data.trail.length,
-            data.plan.length,
-          ]);
+          const key = JSON.stringify([data.run_id, data.measured, data.table, data.plan, data.prediction]);
           if (key !== sceneKey) {
             sceneKey = key;
             scene?.update(data);
+            const predicting = !!data.prediction?.points.length;
+            get("reference-legend").hidden = !data.plan.length;
+            get("dp-legend").hidden = !predicting;
+            set(
+              "path-label",
+              predicting
+                ? (data.prediction!.side === "right" ? "右手" : "左手") +
+                    (data.prediction!.fixture ? "・検証用録画の予測" : "・最新の予測軌道")
+                : data.plan.length
+                  ? "現在位置から区間の終点まで"
+                  : "軌跡待ち",
+            );
           }
           if (!sceneFault)
             set(
@@ -386,6 +439,12 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
 }
 
 export function activate(ctx: ExtensionContext) {
-  ctx.registerPanel({ name: "KATA 推論", initPanel: (context) => panel(context, false) });
-  ctx.registerPanel({ name: "KATA 録画", initPanel: (context) => panel(context, true) });
+  ctx.registerPanel({
+    name: "KATA 推論",
+    initPanel: (context) => panel(context, false),
+  });
+  ctx.registerPanel({
+    name: "KATA 録画",
+    initPanel: (context) => panel(context, true),
+  });
 }

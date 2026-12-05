@@ -41,7 +41,7 @@ def color_cloud(frame, mount):
                 rgb=base64.b64encode(rgb.tobytes()).decode())
 
 
-def observation(frame, mount, coordinate_frame, detection, handover):
+def detection_view(frame, coordinate_frame, detection, handover):
     objects = []
     if detection is not None:
         anchors, quality = detection
@@ -49,7 +49,11 @@ def observation(frame, mount, coordinate_frame, detection, handover):
         objects.append(dict(id=name, label="カップ（受け渡し）" if handover else "カップ（右側）",
                             position_m=np.asarray(anchors[name])[:3,3].tolist(), bounds_m=quality[name]["bounds"]))
     return dict(frame=coordinate_frame, camera="D435", timestamp_ns=str(frame["timestamp_ns"]),
-                sequence=str(frame["sequence"]), cloud=color_cloud(frame,mount), objects=objects)
+                sequence=str(frame["sequence"]), objects=objects)
+
+
+def observation(frame, mount, coordinate_frame, detection, handover):
+    return dict(detection_view(frame, coordinate_frame, detection, handover), cloud=color_cloud(frame, mount))
 
 
 def publish(job, phase, data):
@@ -59,7 +63,7 @@ def publish(job, phase, data):
     packet = dict(data, phase=phase, step=job["step"], mode=job["mode"], run_id=job["run_id"])
     write(step / "operator-observation.json", packet)
     write(run_dir(job) / "latest-observation.json",
-          dict(step=job["step"], timestamp_ns=packet.get("timestamp_ns"), available="cloud" in packet))
+          dict(step=job["step"], timestamp_ns=packet.get("timestamp_ns"), available="timestamp_ns" in packet and "error" not in packet))
     return {k:packet[k] for k in ("step","timestamp_ns","objects") if k in packet}
 
 

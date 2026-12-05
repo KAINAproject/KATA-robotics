@@ -3,7 +3,7 @@
   "displayName": "KATA Operator",
   "description": "KATA の推論と教示録画",
   "publisher": "kata",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "UNLICENSED",
   "main": "./dist/extension.js",
   "files": [

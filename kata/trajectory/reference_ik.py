@@ -135,7 +135,7 @@ def approach(job, config, reference, stop):
             return np.linalg.norm(solver.forward(motion.feedback())[hand, :3, 3] - goal) <= distance
 
         last = pick.commit - 1
-        reached = motion.segment(side + "_approach", commands[begin:last+1], times[begin:last+1], until=close_to_cup)
+        reached = motion.segment(side + "_approach", commands[begin:last+1], times[begin:last+1], until=close_to_cup, first_frame=begin)
         if reached is None:
             while not close_to_cup():
                 motion.check()
@@ -146,7 +146,7 @@ def approach(job, config, reference, stop):
         times[handoff], commands[handoff] = at, q
         pick = replace(pick, handoff=handoff)
     else:
-        motion.segment(side + "_approach", commands[begin:pick.handoff+1], times[begin:pick.handoff+1])
+        motion.segment(side + "_approach", commands[begin:pick.handoff+1], times[begin:pick.handoff+1], first_frame=begin)
 
     dest = step_dir(job)
     checksum = save_arrays(dest / "approach.npz", commands=commands, times=times, nominal=nominal,
@@ -185,7 +185,7 @@ def carry(job, config, stop):
         raise ValueError("Carry trajectory does not start at the last wrist command")
     motion = RemoteMotion.for_skill(job, stop)
     motion.segment(side + "_carry_place", commands[commit:end+1], times[commit:end+1],
-                   settle=config["execution"]["settle_seconds"] if side == "left" else 0.)
+                   settle=config["execution"]["settle_seconds"] if side == "left" else 0., first_frame=commit)
     return boundary_result(job, motion, commit, end, "last_motion")
 
 
@@ -195,7 +195,7 @@ def replay_reference(job, config, stop):
     report, commands, times, _ = load_plan(job, config)
     begin, end = report["kettle_reference_frames"][0] - 1, report["cup_handover_refresh_frame"]
     motion = RemoteMotion.for_skill(job, stop)
-    motion.segment("kettle_reference", commands[begin:end+1], times[begin:end+1])
+    motion.segment("kettle_reference", commands[begin:end+1], times[begin:end+1], first_frame=begin)
     return boundary_result(job, motion, begin, end, "boundary")
 
 

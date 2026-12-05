@@ -8,9 +8,10 @@ import numpy as np
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS, service_identity
 from policies.reference_replay.pick_place_phases import FINGER_JOINTS, Phase
 from policies.reference_replay.pinocchio_ik import TablePinocchioIK
-from policies.reference_replay.visual_servo_dp import VisualServoClient, play_pick
+from policies.reference_replay.visual_servo_dp import VisualServoClient, local_goal, play_pick
 from kata.modules import MODE, profile_path, read, step_dir, watching, write
 from kata.motion_client import RemoteMotion, abort_motion
+from . import preview
 from .artifacts import boundary_result, load_approach, save_arrays
 
 
@@ -61,6 +62,10 @@ class GraspObservations(VisualServoClient):
         deg = float(np.rad2deg(np.linalg.norm(delta[3:])))
         if not np.isfinite(delta).all() or mm > .01 or deg > .01:
             raise ValueError("録画の期待値と手首DPの出力が一致しません")
+        sample = case["observation"]["history"][-1]
+        palm = np.asarray(sample["palms"])[("right", "left").index(side)]
+        preview.prediction(self.job, side, [palm[:3, 3], local_goal(palm, action)[:3, 3]],
+                           sample["monotonic_ns"], fixture=True)
         return dict(side=side, position_difference_mm=mm, rotation_difference_deg=deg)
 
 
@@ -79,13 +84,16 @@ def correct_grasp(job, config, client, stop):
     if MODE == "recorded":
         result["recorded_prediction"] = client.recorded_prediction(pick.side)
         rows = slice(pick.handoff, pick.commit + 1)
-        motion.segment(pick.side + "_wrist_dp", commands[rows], times[rows])
+        motion.segment(pick.side + "_wrist_dp", commands[rows], times[rows], first_frame=pick.handoff)
     else:
         solver = TablePinocchioIK(np.eye(4), config["ik"])
         motion.fingers = commands[pick.handoff, FINGER_JOINTS].copy()
         with (step_dir(job) / "wrist_refinement.jsonl").open("x", buffering=1) as log:
             def record(entry):
                 log.write(json.dumps(entry, allow_nan=False) + "\n")
+                if "raw_goal_xyz_m" in entry:
+                    points = [entry["observed_palm_xyz_m"], entry["raw_goal_xyz_m"]] if entry["raw_goal_xyz_m"] is not None else []
+                    preview.prediction(job, pick.side, points, entry["image_timestamp_ns"])
             commands, rejoin = play_pick(config, solver, SimpleNamespace(joints=data["taught_joints"]), client,
                                          pick, commands, data["nominal"], times, motion, motion, stop,
                                          record, handoff["rejoin_by"], update_from=pick.handoff)

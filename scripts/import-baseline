@@ -31,3 +31,8 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/src:/ap
   -v "$source_root/data/recordings/SadoCupYakanv2:/session:ro" -v "$PWD/assets/reference:/reference" \
   --entrypoint python kata-base-replay:d3d92d92b8df /src/scripts/import-operator-observations \
   /session /reference /src/library/profiles/sadocupyakan-v2.json
+
+docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/src:/app:/app/tools \
+  -v "$PWD:/src:ro" -v "$source_root/data/recordings/SadoCupYakanv2:/session:ro" -v "$PWD/assets/reference:/reference" \
+  --entrypoint python kata-base-replay:d3d92d92b8df /src/scripts/import-operator-clouds \
+  /session /reference /src/library/profiles/sadocupyakan-v2.json

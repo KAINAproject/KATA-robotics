@@ -5,7 +5,7 @@ import { ROBOT_ASSET_GZIP } from "./assets/robotAsset";
 import { DESK_GLB_BASE64 } from "./assets/deskAsset";
 import { deskPoseFromAnchor, Kinematics, originMatrix, RobotAsset, XYZ } from "./model";
 import { ObservationLayer } from "./observations";
-import type { SceneData, PerceptionData } from "./types";
+import type { SceneData, CloudData, ObservedObject } from "./types";
 
 function bytes(data: string) {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
@@ -74,17 +74,15 @@ export class RobotScene {
     this.robot.visible = false;
     this.scene.add(fill, key, grid, this.desk, this.robot, this.observation.group);
     for (const color of [0xffa557, 0x57d5e0]) {
-      for (const [opacity, order] of [
-        [0.35, 1],
-        [1, 2],
-        [1, 3],
-      ]) {
-        const mat = new T.LineBasicMaterial({ color, opacity, transparent: true, depthTest: false });
-        const line = new T.Line(new T.BufferGeometry(), mat);
-        line.renderOrder = order + 2;
-        this.scene.add(line);
-        this.lines.push(line);
-      }
+      const mat = new T.LineBasicMaterial({
+        color,
+        transparent: true,
+        depthTest: false,
+      });
+      const line = new T.Line(new T.BufferGeometry(), mat);
+      line.renderOrder = 5;
+      this.scene.add(line);
+      this.lines.push(line);
       const tip = new T.Mesh(
         new T.SphereGeometry(0.008, 14, 10),
         new T.MeshBasicMaterial({ color, depthTest: false, transparent: true }),
@@ -203,11 +201,14 @@ export class RobotScene {
       }
     });
   }
-  showObservation(data?: PerceptionData) {
-    if (data) this.observation.set(data);
-    else this.observation.clear();
-    this.hasCloud = !!data?.cloud?.count;
+  showCloud(cloud?: CloudData["cloud"]) {
+    this.observation.setCloud(cloud);
+    this.hasCloud = !!cloud?.count;
     this.updateDeskMaterial();
+    this.draw();
+  }
+  showObjects(objects: ObservedObject[]) {
+    this.observation.setObjects(objects);
     this.draw();
   }
   showLayers(points: boolean, markers: boolean) {
@@ -220,6 +221,9 @@ export class RobotScene {
     this.latest = undefined;
     this.robot.visible = false;
     this.desk.visible = false;
+    this.clearMotion();
+  }
+  clearMotion() {
     this.lines.forEach((l) => (l.visible = false));
     this.markers.forEach((m) => (m.visible = false));
     this.draw();
@@ -241,28 +245,27 @@ export class RobotScene {
     this.desk.matrix.copy(deskPoseFromAnchor(data.table));
     this.desk.matrixWorldNeedsUpdate = true;
     this.desk.visible = true;
-    const actual = kin.ee(matrices);
     for (const side of [0, 1] as const) {
-      const target = data.targets[side],
+      const hand = side === 0 ? "right" : "left";
+      const prediction = data.prediction;
+      const points: XYZ[] = prediction
+        ? prediction.side === hand
+          ? prediction.points
+          : []
+        : data.plan.map((p) => p[side]);
+      const line = this.lines[side]!,
         marker = this.markers[side]!;
-      marker.visible = !!target;
-      if (target) marker.position.set(...target);
-      const paths: XYZ[][] = [
-        data.plan.map((p) => p[side]),
-        data.trail.map((p) => p[side]),
-        target ? [actual[side], target] : [],
-      ];
-      paths.forEach((points, k) => {
-        const line = this.lines[side * 3 + k]!;
-        line.visible = points.length > 1;
-        if (!line.visible) return;
-        const positions = new Float32Array(points.length * 3);
-        points.forEach((p, i) => positions.set(p, i * 3));
-        const geo = new T.BufferGeometry();
-        geo.setAttribute("position", new T.BufferAttribute(positions, 3));
-        line.geometry.dispose();
-        line.geometry = geo;
-      });
+      line.visible = marker.visible = points.length > 1;
+      if (!line.visible) continue;
+      const color = prediction ? 0xffdc52 : side === 0 ? 0xffa557 : 0x57d5e0;
+      (line.material as T.LineBasicMaterial).color.setHex(color);
+      (marker.material as T.MeshBasicMaterial).color.setHex(color);
+      marker.position.set(...points[points.length - 1]!);
+      line.geometry.dispose();
+      line.geometry = new T.BufferGeometry().setAttribute(
+        "position",
+        new T.Float32BufferAttribute(points.flat(), 3),
+      );
     }
     if (!this.framed) {
       this.framed = true;

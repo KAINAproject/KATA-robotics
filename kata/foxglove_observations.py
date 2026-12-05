@@ -1,4 +1,4 @@
-"""Serve a matched point cloud and detection, including reconnects and older recorded runs."""
+"""Serve the latest time-stamped recognition, including older recorded runs."""
 import json
 from pathlib import Path
 import time
@@ -44,6 +44,7 @@ class OperatorObservations:
             key = (rid, path, path.stat().st_mtime_ns if path else None, legacy, mode)
             if key != self.key:
                 packet = json.loads(path.read_bytes()) if path else {"phase":"pending","objects":[]}
+                packet.pop("cloud", None)
                 if legacy:
                     phase, stamp = legacy
                     if stamp is not None and packet["timestamp_ns"] != stamp:
