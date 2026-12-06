@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Build the bundled Foxglove display meshes from the two SAM3D tool archives."""
+import argparse
+import json
+from pathlib import Path
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+
+TOOLS = ("kettle", "gotoku", "black_bowl", "tea_caddy", "tea_whisk", "whisk_rest",
+         "tea_cloth", "tea_bowl", "tea_scoop", "scoop_rest", "round_tray")
+
+
+def triangle_count(data):
+    magic, version, size, length, kind = struct.unpack_from("<4sIII4s", data)
+    if (magic, version, size, kind) != (b"glTF", 2, len(data), b"JSON"):
+        raise ValueError("Expected a GLB 2.0 mesh")
+    doc = json.loads(data[20:20+length])
+    primitives = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
+    if not primitives or any(p.get("mode", 4) != 4 or "COLOR_0" not in p["attributes"] for p in primitives):
+        raise ValueError("Expected triangle meshes with vertex colors")
+    return sum(doc["accessors"][p["indices"]]["count"] // 3 for p in primitives)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archives", nargs="+", type=Path)
+    parser.add_argument("--gltfpack", default="gltfpack")
+    args = parser.parse_args()
+    names = [f"SAM3D_{i:02d}_{tool}.glb" for i, tool in enumerate(TOOLS, 1)]
+    dest = Path(__file__).resolve().parents[1] / "foxglove/models"
+    dest.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=dest) as tmp:
+        work = Path(tmp)
+        for archive in args.archives:
+            with ZipFile(archive) as z:
+                for entry in z.infolist():
+                    name = Path(entry.filename).name
+                    if name not in names:
+                        continue
+                    source = work / ("source-" + name)
+                    if source.exists():
+                        raise ValueError(f"Duplicate mesh: {name}")
+                    data = z.read(entry)
+                    count = triangle_count(data)
+                    source.write_bytes(data)
+                    ratio = min(1., 36000 / count)
+                    subprocess.run([args.gltfpack, "-i", str(source), "-o", str(work/name),
+                                    "-si", f"{ratio:.7f}", "-noq"], check=True)
+                    print(f"{name}: {count} -> {triangle_count((work/name).read_bytes())} triangles")
+        missing = [name for name in names if not (work/name).is_file()]
+        if missing:
+            raise ValueError("Missing meshes: " + ", ".join(missing))
+        for name in names:
+            (work/name).replace(dest/name)
+
+
+if __name__ == "__main__":
+    main()

@@ -11,6 +11,37 @@ x-module: &module
     start_period: 90s
     retries: 6
 services:
+  qwen-model:
+    image: ollama/ollama:0.40.21
+    pull_policy: never
+    runtime: nvidia
+    networks: [language]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: "16384"
+    volumes:
+      - ./assets/local-qwen/models:/root/.ollama/models:ro
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+  task-understanding:
+    <<: *module
+    networks: [planning, language]
+    image: kata-task-understanding:v1
+    build: {context: ., dockerfile: docker/task-understanding.Dockerfile}
+    volumes:
+      - ./library:/kata/library:ro
+      - ./assets/local-qwen/models/manifests:/ollama-manifests:ro
+      - ./assets/sadocomplete:/sadocomplete:ro
+      - ${KATA_RUNS_DIR:-./runs}:/runs
+    depends_on:
+      qwen-model: {condition: service_healthy}
   camera-replay:
     image: kata-camera-d435:aa85055d1e4a
     pull_policy: never
@@ -40,7 +71,9 @@ services:
     image: kata-wrist-dp:v3
     build: {context: ., dockerfile: docker/wrist.Dockerfile}
     runtime: nvidia
+    command: ["--port", "8081", "--grasp-profile", "/kata/library/profiles/sadocomplete.json"]
     volumes:
+      - ./library/profiles:/kata/library/profiles:ro
       - ./assets/sadocomplete:/sadocomplete:ro
       - ./assets/reference:/reference:ro
       - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
@@ -68,13 +101,14 @@ services:
       - ${KATA_RUNS_DIR:-./runs}:/runs
   executor:
     <<: *module
-    networks: [operator, vision, reference, wrist, motion]
+    networks: [operator, planning, vision, reference, wrist, motion]
     image: kata-executor:v3
     build: {context: ., dockerfile: docker/executor.Dockerfile}
     volumes:
       - ./library:/kata/library:ro
       - ${KATA_RUNS_DIR:-./runs}:/runs
     depends_on:
+      task-understanding: {condition: service_healthy}
       robot-io: {condition: service_healthy}
       perception: {condition: service_healthy}
       reference-ik: {condition: service_healthy}
@@ -105,10 +139,14 @@ services:
     pull_policy: never
     init: true
     ports: ["${KATA_WEB_IP:-127.0.0.1}:${KATA_WEB_PORT:-18991}:8080"]
+    volumes:
+      - ./foxglove:/foxglove:ro
     networks: [phone, operator]
     depends_on:
       executor: {condition: service_healthy}
 networks:
+  planning: {internal: true}
+  language: {internal: true}
   operator: {internal: true}
   vision: {internal: true}
   reference: {internal: true}

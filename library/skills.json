@@ -174,24 +174,31 @@
     "name": "右手のDPで茶碗を掴みに行く",
     "service": "trajectory/wrist-dp",
     "operation": "grasp-right-cup",
+    "teaching_refinement": {"hand": "right", "object": "bowl", "grasp_window": "right-cup"},
     "uses": [
-      "observe-cup-wrists",
-      "play-motion"
+      "observe-grasp-wrist",
+      "begin-motion",
+      "cut-motion",
+      "read-motion"
     ]
   },
   "grasp-left-cup-dp": {
     "name": "左手のDPで茶碗を掴みに行く",
     "service": "trajectory/wrist-dp",
     "operation": "grasp-left-cup",
+    "teaching_refinement": {"hand": "left", "object": "bowl", "grasp_window": "left-cup"},
     "uses": [
-      "observe-cup-wrists",
-      "play-motion"
+      "observe-grasp-wrist",
+      "begin-motion",
+      "cut-motion",
+      "read-motion"
     ]
   },
   "grasp-kettle-dp": {
     "name": "左手のDPでやかんを掴みに行く",
     "service": "trajectory/wrist-dp",
     "operation": "grasp-kettle",
+    "teaching_refinement": {"hand": "left", "object": "kettle", "grasp_window": "kettle"},
     "uses": [
       "observe-grasp-wrist",
       "begin-motion",
@@ -203,6 +210,7 @@
     "name": "右手のDPで茶巾を掴みに行く",
     "service": "trajectory/wrist-dp",
     "operation": "grasp-chakin",
+    "teaching_refinement": {"hand": "right", "object": "cloth", "grasp_window": "chakin"},
     "uses": [
       "observe-grasp-wrist",
       "begin-motion",

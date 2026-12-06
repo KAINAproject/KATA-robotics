@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Measure each recorded D435 sample. Run with KATA's reference-IK Python dependencies."""
+import argparse
+from bisect import bisect_left
+import gzip
+import json
+from io import BytesIO
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from kaina_policy.integrations.table_geometry import rotation_from_camera
+from policies.reference_replay.pinocchio_ik import TablePinocchioIK
+from kata.object_timeline import grasp_intervals, held_at, tool_recording_metadata
+from kata.tool_pose import ToolPoseEstimator
+from kata.tool_tracking import TabletopDetector, ToolTracks
+
+
+def camera_frame(archive, stamp, rays, scale, rotation, mount):
+    h, w = rays.shape[:2]
+    raw = archive.read(f"{stamp}.rgbd")
+    depth = np.frombuffer(raw, "<u2", h*w).reshape(h, w) * scale
+    xyz = (rays * depth[..., None]) @ rotation.T + mount["position"]
+    xyz[depth < .15] = np.nan
+    color = cv2.imdecode(np.frombuffer(raw[2*h*w:], np.uint8), cv2.IMREAD_COLOR)
+    return color, xyz
+
+
+def teaching_vessels(task, library, reference_dir, evidence):
+    """Export independent optical fixes on the teaching clock, including missing detections."""
+    obs = json.loads((evidence / "observations.json").read_bytes())
+    source = {key: obs[key] for key in ("source", "episode", "origin_ns", "recording_manifest_sha256")}
+    detector = TabletopDetector(library / "operator-tools")
+    names = {"black_bowl": "waste_bowl", "tea_bowl": "bowl", "kettle": "kettle"}
+    detector.templates = {key: detector.templates[key] for key in names}
+    mount = json.loads((reference_dir / "d435_mount.json").read_bytes())["camera"]
+    rotation = rotation_from_camera(mount)
+    reference = json.loads((reference_dir / "reference.json").read_bytes())
+    table = np.asarray(reference["anchors"]["table"])
+    samples = []
+    with ZipFile(reference_dir / "operator-scenes" / (task + ".zip")) as archive:
+        meta = json.loads(archive.read("index.json"))
+        if (meta["task"] != task or meta["episode"] != source["episode"]
+                or meta["origin_ns"] != source["origin_ns"] or meta["manifest_sha256"] != source["recording_manifest_sha256"]
+                or meta["parts"] != list(obs["mcap_sha256"].values()) or meta["frame"] != "R_shoulder_pitch_v4.0"):
+            raise ValueError("D435 archive and joint observations must be from the same teaching and robot frame")
+        stamps = sorted(int(n[:-5]) for n in archive.namelist() if n.endswith(".rgbd"))
+        rays = np.load(BytesIO(archive.read("rays.npy")), allow_pickle=False)
+        for sec in obs["joint_s"]:
+            target = source["origin_ns"] + round(sec * 1e9)
+            i = bisect_left(stamps, target)
+            stamp = min(stamps[max(0, i-1):i+1], key=lambda t: abs(t-target))
+            if abs(stamp-target) > 300_000_000:
+                continue
+            color, xyz = camera_frame(archive, stamp, rays, meta["calibration"]["depth_scale"], rotation, mount)
+            found = detector.detect(color, xyz, table, task=task)
+            samples.append(dict(t_s=sec, stamp_ns=stamp, centers_cm={
+                names[key]: (100 * center).round(1).tolist() for key, center in found.items()}))
+    out = evidence / "vessel-positions.json"
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(source=source, frame=meta["frame"], samples=samples), separators=(",", ":")) + "\n")
+    tmp.replace(out)
+    print(task, len(samples), "D435 vessel observations", flush=True)
+
+
+def measured_joints(recordings, meta, stamps):
+    from hashlib import sha256
+    from rosbags.rosbag2 import Reader
+    from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
+    from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
+
+    manifest = next((f for f in recordings.glob("*/manifest.json")
+                     if sha256(f.read_bytes()).hexdigest() == meta["manifest_sha256"]), None)
+    if manifest is None:
+        raise ValueError("No matching recording manifest for the D435 archive")
+    parts = [s for s in json.loads(manifest.read_bytes())["segments"] if s["episode_index"] == meta["episode"]]
+    if sorted(s["sha256"] for s in parts) != sorted(meta["parts"]):
+        raise ValueError("Measured joint and camera recordings differ")
+    codec, nearest = Ros2CdrCodec(), {}
+    for segment in parts:
+        with Reader(manifest.parent/segment["name"]) as bag:
+            connections = [c for c in bag.connections if c.topic == "/joint_states"]
+            if not connections:
+                continue
+            for _, stamp, raw in bag.messages(connections):
+                idx = bisect_left(stamps, stamp)
+                for target in stamps[max(0, idx-1):idx+1]:
+                    gap = abs(stamp-target)
+                    if gap <= 100_000_000 and (target not in nearest or gap < nearest[target][0]):
+                        nearest[target] = gap, raw
+    return {stamp: np.asarray(codec.deserialize_joint_state(raw, KAINA_POLICY_JOINT_NAMES)["joint_positions"])
+            for stamp, (_,raw) in nearest.items()}
+
+
+def build(task, library, reference_dir, taught_dir, recordings):
+    templates = library / "operator-tools"
+    detector = TabletopDetector(templates)
+    tracks = ToolTracks(detector.catalog)
+    estimator = ToolPoseEstimator(templates, detector.catalog)
+    reference = json.loads((reference_dir / "reference.json").read_bytes())
+    mount = json.loads((reference_dir / "d435_mount.json").read_bytes())["camera"]
+    rotation = rotation_from_camera(mount)
+    table = np.asarray(reference["anchors"]["table"])
+    if task == "sadocomplete":
+        with np.load(taught_dir / "trajectory.npz", allow_pickle=False) as taught:
+            q = taught["commands"]
+    else:
+        q = reference["commands_rad"]
+    solver = TablePinocchioIK(np.eye(4))
+    intervals = grasp_intervals(task, library, reference)
+    rows = []
+    with ZipFile(reference_dir / "operator-scenes" / (task + ".zip")) as z:
+        meta = tool_recording_metadata(json.loads(z.read("index.json")))
+        if meta["task"] != task:
+            raise ValueError("D435 archive belongs to a different teaching")
+        rays = np.load(BytesIO(z.read("rays.npy")), allow_pickle=False)
+        stamps = sorted(int(n[:-5]) for n in z.namelist() if n.endswith(".rgbd"))
+        measured = measured_joints(recordings, meta, stamps) if recordings else None
+        for stamp in stamps:
+            frame = (stamp - int(meta["origin_ns"])) * meta["fps"] / 1e9
+            angles = measured.get(stamp) if measured is not None else np.asarray(q[int(np.clip(round(frame), 0, len(q)-1))])
+            palms = dict(zip(("right","left"), solver.forward(angles))) if angles is not None else {}
+            color, xyz = camera_frame(z, stamp, rays, meta["calibration"]["depth_scale"], rotation, mount)
+            held = held_at(intervals, frame)
+            surfaces, directions = {}, {}
+            hits = detector.detect(color, xyz, table, task=task, expected=tracks.expectations(palms, held), surfaces=surfaces, directions=directions)
+            poses = estimator.fit(hits, surfaces, table, directions)
+            for ident, pose in poses.items():
+                hits[ident] = np.asarray(pose["position_m"])
+            rows.append((str(stamp), tracks.update(hits, stamp, palms, held, poses=poses)))
+    path = templates / (task + ".tracks.json.gz")
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("wb") as stream, gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as zipped:
+        zipped.write(json.dumps(dict(recording=meta, samples=rows, hand_pose_source="measured_joints" if recordings else "reference_commands"), ensure_ascii=False, separators=(",", ":")).encode())
+    tmp.replace(path)
+    print(task, len(rows), "D435 frames", flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--library", type=Path, default=Path("library"))
+    p.add_argument("--reference", type=Path, default=Path("assets/reference"))
+    p.add_argument("--taught", type=Path, default=Path("assets/sadocomplete"))
+    p.add_argument("--teaching-vessels", metavar="TASK", help="export measured vessels for tilt review")
+    p.add_argument("--evidence", type=Path, help="teaching observations for --teaching-vessels")
+    p.add_argument("--recordings", type=Path, help="use measured /joint_states from the matching MCAPs for hand tracking")
+    args = p.parse_args()
+    if args.teaching_vessels:
+        teaching_vessels(args.teaching_vessels, args.library, args.reference, args.evidence or args.taught / "task-evidence")
+    else:
+        for task in ("sadocupyakan-v2", "sadocomplete"):
+            build(task, args.library, args.reference, args.taught, args.recordings)

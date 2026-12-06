@@ -110,12 +110,12 @@ def history_pair(samples, after_ns, previous=None):
 
 
 def recorded_cup_history(config, target, frame, after_ns):
-    """Select a synchronized pair from the two wrists of this teaching episode."""
+    """Select two observations in teaching time, using the wrists required by the policy."""
     from . import taught
     from .detection import ObservationUnavailable
 
     spec = config["grasps"][target]
-    if spec["policy"] != "cup_pick" or not spec["start_frame"] <= frame < spec["end_frame"]:
+    if spec["policy"] not in {"cup_pick", "cup_path"} or not spec["start_frame"] <= frame < spec["end_frame"]:
         raise ValueError("Cup observation requested outside its grasp interval")
     info = taught.bundle(config)
     data = taught.arrays("cup-pick/observations.npz", config["cup_pick"]["observation_sha256"])
@@ -126,7 +126,11 @@ def recorded_cup_history(config, target, frame, after_ns):
     cameras = []
     side = spec["side"]
     # The taking wrist owns the observation clock, including detection retries.
-    for name in ("wrist_"+side, "wrist_"+("left" if side == "right" else "right")):
+    sides = [side]
+    if spec["policy"] == "cup_pick":
+        sides.append("left" if side == "right" else "right")
+    for wrist in sides:
+        name = "wrist_" + wrist
         stamps, offsets = data[name+"_ns"], data[name+"_offsets"]
         begin, end = np.searchsorted(stamps, [lo, hi])
         frames = []
@@ -141,7 +145,7 @@ def recorded_cup_history(config, target, frame, after_ns):
     samples = sorted(synchronized_samples(cameras, joints), key=lambda s: abs(s.monotonic_ns - tick))
     pair = history_pair(samples, max(after_ns, tick-SPAN_NS))
     if pair is None or pair[-1].monotonic_ns > tick+350_000_000:
-        raise ObservationUnavailable("教示時刻に対応する左右手首画像と関節実測を同期できませんでした")
+        raise ObservationUnavailable("教示時刻に対応する手首画像と関節実測を同期できませんでした")
     return pair
 
 

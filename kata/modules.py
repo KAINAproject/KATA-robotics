@@ -10,7 +10,8 @@ import signal
 from threading import Event, Thread
 from uuid import UUID
 
-from .detection import ObservationUnavailable, RunSignal, TargetNotDetected
+from .detection import RunSignal, TargetNotDetected
+from .http_client import raise_detail
 from .skill_dialog import SkillDialogs
 
 RUNS = Path(os.environ.get("KATA_RUNS", "/runs"))
@@ -118,14 +119,7 @@ def skill_once(service, job):
                 raise ValueError("Skill step ID was already used with different arguments")
             failure = dest / "failure.json"
             if failure.exists():
-                error = read(failure)
-                if error["code"] == "target_not_detected":
-                    raise TargetNotDetected(error["source"], error["attempts"])
-                if error["code"] == "observation_unavailable":
-                    raise ObservationUnavailable(error["message"])
-                if error["code"] == "stopped":
-                    raise InterruptedError(error["message"])
-                raise RuntimeError(error["message"])
+                raise_detail(read(failure))
             if not receipt.exists():
                 raise InterruptedError("開始済みのステップが中断されました")
             return read(receipt)

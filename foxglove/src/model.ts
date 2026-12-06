@@ -175,3 +175,17 @@ const deskModelToAnchor = new Matrix4().makeRotationZ(Math.PI / 2);
 export function deskPoseFromAnchor(anchor: number[][]): Matrix4 {
   return new Matrix4().fromArray(anchor.flat()).transpose().multiply(deskModelToAnchor);
 }
+
+// Robot coordinates: aim toward the hands above the mat, viewed from the front right.
+const focusFromTableCenter = new Vector3(-0.07, -0.10, 0.12);
+const tabletopViewDirection = new Vector3(1, -1, 0.68).normalize();
+
+export function tabletopView(deskPose: Matrix4 | undefined, aspect: number) {
+  const target = deskPose
+    ? new Vector3().setFromMatrixPosition(deskPose)
+    : new Vector3(0.43, 0.04, -0.445);
+  target.add(focusFromTableCenter);
+  // Preserve the reference framing on wide panels and leave room for both hands on narrow ones.
+  const distance = 1.52 * Math.max(1, 1.45 / aspect);
+  return { target, position: target.clone().addScaledVector(tabletopViewDirection, distance) };
+}

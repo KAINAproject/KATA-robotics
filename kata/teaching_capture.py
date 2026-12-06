@@ -8,11 +8,9 @@ import time
 from rosbags.rosbag2 import Reader, Writer
 from rosbags.rosbag2.writer import CompressionFormat, CompressionMode, StoragePlugin
 
+from .camera_topics import RGBD, WRISTS
 from .modules import profile_path, read, run_dir, write
 
-RGBD = {"d435": ("/camera/center/rgb", "/camera/center/depth/image_raw"),
-        "gemini336": ("/kaina/camera/gemini336/color", "/kaina/camera/gemini336/depth")}
-WRISTS = {side:f"/camera/wrist/{side}/rgb" for side in ("left", "right")}
 JOINTS = "/joint_states"
 META = "/kaina/camera/frame_metadata"
 REQUIRED = {JOINTS, *WRISTS.values(), *(topic for pair in RGBD.values() for topic in pair)}

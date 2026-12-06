@@ -1,18 +1,9 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const test = require("node:test");
-const ts = require("typescript");
-const { Matrix4, Vector3 } = require("three");
+const { Matrix4, PerspectiveCamera, Vector3 } = require("three");
 
-// Load the very same TypeScript transform and embedded GLB that the panel renders.
-require.extensions[".ts"] = (module, filename) => {
-  const source = fs.readFileSync(filename, "utf8");
-  const js = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
-  });
-  module._compile(js.outputText, filename);
-};
-const { deskPoseFromAnchor } = require("../src/model.ts");
+require("./register-ts.js");
+const { deskPoseFromAnchor, tabletopView } = require("../src/model.ts");
 const { DESK_GLB_BASE64 } = require("../src/assets/deskAsset.ts");
 
 test("the actual 900 mm tabletop edge follows the lateral anchor axis at any yaw or tilt", () => {
@@ -35,5 +26,67 @@ test("the actual 900 mm tabletop edge follows the lateral anchor axis at any yaw
     assert.ok(new Vector3(1, 0, 0).transformDirection(pose).distanceTo(expectedWidth) < 1e-10);
     assert.ok(new Vector3(0, 0, 1).transformDirection(pose).distanceTo(expectedUp) < 1e-10);
     assert.ok(new Vector3().setFromMatrixPosition(pose).distanceTo(new Vector3(0.43, 0.04, -0.445)) < 1e-10);
+  }
+});
+
+test("the operator home view frames the tabletop and keeps its four corners in a narrow panel", () => {
+  const center = new Vector3(0.43, 0.04, -0.445);
+  const desk = new Matrix4().makeTranslation(center.x, center.y, center.z);
+  // Sharp corners before the GLB's 50 mm rounding, as fractions of the reference canvas.
+  const corners = [
+    [-0.30, -0.45, 0.19, 0.65], [-0.30, 0.45, 0.62, 0.40],
+    [0.30, 0.45, 0.93, 0.55], [0.30, -0.45, 0.51, 0.98],
+  ];
+  for (const aspect of [1402 / 969, 0.75, 2]) {
+    const camera = new PerspectiveCamera(34, aspect, 0.015, 12);
+    camera.up.set(0, 0, 1);
+    const { position, target } = tabletopView(desk, aspect);
+    camera.position.copy(position);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    for (const [x, y, expectedX, expectedY] of corners) {
+      const point = new Vector3(x, y, 0).add(center).project(camera);
+      const u = (point.x + 1) / 2, v = (1 - point.y) / 2;
+      assert.ok(u > 0 && u < 1 && v > 0 && v < 1, `table corner outside the panel at aspect ${aspect}`);
+      if (aspect === 1402 / 969) {
+        assert.ok(Math.abs(u - expectedX) < 0.02 && Math.abs(v - expectedY) < 0.02);
+      }
+    }
+  }
+});
+
+test("the tatami covers the measured tabletop and rim, with its patterned ends along the 900 mm axis", async () => {
+  const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+  const { Texture, SRGBColorSpace } = require("three");
+  const { applyTatami } = require("../src/tatami.ts");
+  const bytes = Buffer.from(DESK_GLB_BASE64, "base64");
+  const { scene } = await new GLTFLoader().parseAsync(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), "",
+  );
+  const top = scene.getObjectByName("Top_R50_thickness25");
+  const leg = scene.getObjectByName("Leg_-380_-230");
+  const original = top.material;
+  const geometry = top.geometry;
+  const position = geometry.getAttribute("position"), normal = geometry.getAttribute("normal");
+  const fabric = new Texture();
+  applyTatami(scene, fabric);
+  assert.equal(top.geometry.getAttribute("position"), position);
+  assert.equal(top.material[0].map, fabric);
+  assert.equal(fabric.colorSpace, SRGBColorSpace);
+  assert.equal(top.material[1], original);
+  assert.equal(leg.material, original);
+
+  const uv = geometry.getAttribute("uv");
+  const [mat, underside] = geometry.groups;
+  assert.deepEqual([mat.materialIndex, underside.materialIndex], [0, 1]);
+  assert.ok(mat.count > 0 && underside.count > 0);
+  assert.equal(mat.count + underside.count, position.count);
+  for (let i = 0; i < geometry.index.count; i++) {
+    const vertex = geometry.index.getX(i);
+    assert.equal(i < mat.count, normal.getY(vertex) > -0.999);
+    if (normal.getY(vertex) > 0.999) {
+      assert.ok(Math.abs(uv.getX(vertex) - (position.getX(vertex) / .9 + .5)) < 1e-6);
+      assert.ok(Math.abs(uv.getY(vertex) - (.5 - position.getZ(vertex) / .6)) < 1e-6);
+    }
   }
 });

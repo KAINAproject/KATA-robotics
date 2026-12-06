@@ -26,6 +26,8 @@ class SkillDispatcher:
         progress(skill.get("name", skill["id"]))
         job = dict(run_id=output.parent.name, step=int(output.name.split("-")[-1]),
                    profile=profile.stem, mode=mode, args=skill["args"], inputs=skill["inputs"])
+        if skill.get("task_name"):
+            job["task_name"] = skill["task_name"]
         return self.invoke(skill["id"], job, root=True)
 
     def trace(self, job, name, parent, call_id, event, **fields):
@@ -41,7 +43,7 @@ class SkillDispatcher:
         url = SKILL_SERVICES[service]
         job = dict(job, operation=operation)
         call_id = str(uuid4())
-        self.trace(job, name, parent, call_id, "call", service=service)
+        self.trace(job, name, parent, call_id, "call", service=service, task_name=job.get("task_name"))
         try:
             if "run_id" in job:
                 if name not in {"stop-motion", "finish-motion"} and not alive(run_dir(job)):

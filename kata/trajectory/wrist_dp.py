@@ -122,22 +122,20 @@ class WristDP:
         if route == "reset":
             self.policy.reset()
             return {"status": "reset"}
-        if route in {"grasp-right-cup", "grasp-left-cup"}:
-            from .cup_pick import grasp
+        if route in {"grasp-right-cup", "grasp-left-cup", "grasp-kettle", "grasp-chakin"}:
             with watching(job) as stop:
                 config = read(profile_path(job))
                 name = route.removeprefix("grasp-")
-                self.policy.prepare_cup(config, config["grasps"][name])
-                result = grasp(job, config, name, self.policy.predict_cup, stop)
-                return dict(result, service=self.name, operation=route)
-        if route in {"grasp-kettle", "grasp-chakin"}:
-            from .grasp_path import grasp
-            with watching(job) as stop:
-                config = read(profile_path(job))
-                name = route.removeprefix("grasp-")
-                self.policy.prepare_grasp(config, name)
-                result = grasp(job, config, name, self.policy.predict_grasp, stop)
-                return dict(result, service=self.name, operation=route)
+                spec = config["grasps"][name]
+                if spec["policy"] == "cup_pick":
+                    from .cup_pick import grasp
+                    self.policy.prepare_cup(config, spec)
+                    predict = self.policy.predict_cup
+                else:
+                    from .grasp_path import grasp
+                    self.policy.prepare_grasp(config, name)
+                    predict = self.policy.predict_grasp
+                return dict(grasp(job, config, name, predict, stop), service=self.name, operation=route)
         if route != "correct-grasp":
             raise ValueError("Unknown wrist DP operation")
         with watching(job, on_failure=lambda: abort_motion(job)) as stop:

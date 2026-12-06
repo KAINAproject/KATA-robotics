@@ -14,7 +14,9 @@ import zlib
 import numpy as np
 from policies.reference_replay.live import LiveCameras
 from .scene import capture_cup
+from .live_tool_observations import LiveToolObservations
 from .grasp_observation import GraspMasks
+from .cup_grasp_mask import cup_masks
 from .operator_observation import camera_mount, detection_view, publish, record_view
 from policies.reference_replay.cupmovev3_umi_contract import CAMERAS
 from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks
@@ -30,7 +32,6 @@ class Perception:
 
     def __init__(self):
         self.masks = CupMasks()
-        self.grasps = GraspMasks()
         self.gpu_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cup-masks")
         self.cache = OrderedDict()
         self.history_lock = Lock()
@@ -41,8 +42,14 @@ class Perception:
                          (("detector_sha256","cup_hand/weights/best.pt"), ("camera_sha256","camera.json"))}
         if any(manifest[k] != v for k, v in self.identity.items()):
             raise ValueError("Detector or wrist calibration differs from deployment")
+        self.grasps = GraspMasks(self.masks.detector, self.identity)
         # Load the detector on its serving thread before starting the live observation clock.
-        self.gpu_worker.submit(self.masks.detector.one, (root / "warmup.jpg").read_bytes(), 0).result()
+        warmup = (root / "warmup.jpg").read_bytes()
+        self.gpu_worker.submit(self.masks.detector.one, warmup, 0).result()
+        # A new cup history can require two uncached masks in the first control tick.
+        self.gpu_worker.submit(cup_masks, self.masks.detector, [warmup, warmup], 0).result()
+
+        self.tool_observations = LiveToolObservations() if MODE == "live" else None
 
     def mask_frame(self, images, sources):
         key = tuple((meta["session_id"], meta["sequence"], meta["monotonic_ns"], sha256(image).digest())
@@ -60,6 +67,8 @@ class Perception:
         return self.cache[key]
 
     def close(self):
+        if self.tool_observations:
+            self.tool_observations.close()
         self.gpu_worker.shutdown()
         if self.reader:
             self.reader.close()

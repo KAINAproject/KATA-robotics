@@ -3,9 +3,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ROBOT_ASSET_GZIP } from "./assets/robotAsset";
 import { DESK_GLB_BASE64 } from "./assets/deskAsset";
-import { deskPoseFromAnchor, Kinematics, originMatrix, RobotAsset, XYZ } from "./model";
+import tatamiTextureUrl from "../models/tatami.jpg";
+import { applyTatami } from "./tatami";
+import { deskPoseFromAnchor, Kinematics, originMatrix, RobotAsset, tabletopView, XYZ } from "./model";
 import { ObservationLayer } from "./observations";
-import type { SceneData, CloudData, ObservedObject } from "./types";
+import type { SceneData, CloudData, ObjectDisplay, ObservedObject } from "./types";
 
 function bytes(data: string) {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
@@ -28,7 +30,10 @@ function dispose(root: T.Object3D) {
     if (mesh.material) for (const mat of ([] as T.Material[]).concat(mesh.material)) materials.add(mat);
   });
   geometries.forEach((g) => g.dispose());
-  materials.forEach((m) => m.dispose());
+  materials.forEach((m) => {
+    if (m instanceof T.MeshStandardMaterial) m.map?.dispose();
+    m.dispose();
+  });
 }
 
 export class RobotScene {
@@ -37,7 +42,7 @@ export class RobotScene {
   private renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
   private controls: OrbitControls;
   private desk = new T.Group();
-  private observation = new ObservationLayer();
+  private observation: ObservationLayer;
   private hasCloud = false;
   private robot = new T.Group();
   private links = new Map<string, T.Group>();
@@ -46,13 +51,15 @@ export class RobotScene {
   private markers: T.Mesh[] = [];
   private resize: ResizeObserver;
   private closed = false;
-  private framed = false;
+  private atHome = true;
   private latest?: SceneData;
 
   constructor(
     private holder: HTMLElement,
     onError: (message: string) => void,
+    onModelStatus: (message: string) => void,
   ) {
+    this.observation = new ObservationLayer(this.draw, onModelStatus);
     this.scene.background = new T.Color(0x111a20);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.domElement.setAttribute("aria-label", "ロボットの実測姿勢、机、左右EEの指令軌跡");
@@ -61,8 +68,8 @@ export class RobotScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.minDistance = 0.2;
     this.controls.maxDistance = 6;
+    this.controls.addEventListener("start", () => { this.atHome = false; });
     this.controls.addEventListener("change", this.draw);
-    this.home();
     const fill = new T.HemisphereLight(0xdeefff, 0x596571, 2.2);
     const key = new T.DirectionalLight(0xffffff, 2.4);
     key.position.set(0.8, -1.6, 2.6);
@@ -73,6 +80,7 @@ export class RobotScene {
     this.desk.visible = false;
     this.robot.visible = false;
     this.scene.add(fill, key, grid, this.desk, this.robot, this.observation.group);
+    this.home();
     for (const color of [0xffa557, 0x57d5e0]) {
       const mat = new T.LineBasicMaterial({
         color,
@@ -99,6 +107,7 @@ export class RobotScene {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h, false);
+      if (this.atHome) this.home();
       this.draw();
     });
     this.resize.observe(holder);
@@ -146,6 +155,9 @@ export class RobotScene {
       this.robot.add(group);
     });
     const content = gltf.scene;
+    const tatami = new T.TextureLoader().load(tatamiTextureUrl, this.draw);
+    tatami.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    applyTatami(content, tatami);
     content.rotation.x = Math.PI / 2;
     content.updateMatrixWorld(true);
     const box = new T.Box3().setFromObject(content),
@@ -156,30 +168,9 @@ export class RobotScene {
     if (this.latest) this.update(this.latest);
   }
   home() {
-    const target = new T.Vector3(0.17, 0.03, -0.36),
-      out = new T.Vector3(1, -1, 0.68).normalize();
-    let distance = 2.8;
-    if (this.robot.visible && this.desk.visible) {
-      const bounds = new T.Box3().setFromObject(this.robot).union(new T.Box3().setFromObject(this.desk));
-      bounds.getCenter(target);
-      const right = new T.Vector3(0, 0, 1).cross(out).normalize(),
-        up = out.clone().cross(right);
-      const tan = Math.tan(T.MathUtils.degToRad(this.camera.fov / 2));
-      distance = 0;
-      for (const x of [bounds.min.x, bounds.max.x])
-        for (const y of [bounds.min.y, bounds.max.y]) {
-          for (const z of [bounds.min.z, bounds.max.z]) {
-            const v = new T.Vector3(x, y, z).sub(target);
-            distance = Math.max(
-              distance,
-              v.dot(out) +
-                1.06 *
-                  Math.max(Math.abs(v.dot(right)) / (tan * this.camera.aspect), Math.abs(v.dot(up)) / tan),
-            );
-          }
-        }
-    }
-    this.camera.position.copy(target).addScaledVector(out, distance);
+    this.atHome = true;
+    const { position, target } = tabletopView(this.desk.visible ? this.desk.matrix : undefined, this.camera.aspect);
+    this.camera.position.copy(position);
     this.controls.target.copy(target);
     this.controls.update();
   }
@@ -211,9 +202,9 @@ export class RobotScene {
     this.observation.setObjects(objects);
     this.draw();
   }
-  showLayers(points: boolean, markers: boolean) {
+  showLayers(points: boolean, objects: ObjectDisplay) {
     this.observation.points.visible = points;
-    this.observation.markers.visible = markers;
+    this.observation.setMode(objects);
     this.updateDeskMaterial();
     this.draw();
   }
@@ -241,6 +232,7 @@ export class RobotScene {
         group.matrixWorldNeedsUpdate = true;
       }
     }
+    const firstDeskPose = !this.desk.visible;
     this.robot.visible = true;
     this.desk.matrix.copy(deskPoseFromAnchor(data.table));
     this.desk.matrixWorldNeedsUpdate = true;
@@ -267,10 +259,7 @@ export class RobotScene {
         new T.Float32BufferAttribute(points.flat(), 3),
       );
     }
-    if (!this.framed) {
-      this.framed = true;
-      this.home();
-    }
+    if (firstDeskPose && this.atHome) this.home();
     this.draw();
   }
   private draw = () => {
@@ -280,7 +269,8 @@ export class RobotScene {
     this.closed = true;
     this.resize.disconnect();
     this.controls.dispose();
-    this.observation.clear();
+    this.scene.remove(this.observation.group);
+    this.observation.dispose();
     dispose(this.scene);
     this.renderer.dispose();
     this.renderer.forceContextLoss();

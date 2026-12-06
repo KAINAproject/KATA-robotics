@@ -12,8 +12,10 @@ from geometry import Camera
 from training.wrist_dp.grasp_mask import KettleMask
 
 from . import taught
+from .grasp_geometry import grasp_window
+from .cup_grasp_mask import cup_masks
 from .detection import NoTarget, ObservationUnavailable, find_target
-from .observations import joint_at, recent_wrist_frames
+from .observations import joint_at, recent_wrist_frames, recorded_cup_history
 
 
 def pair_before(stamps, latest):
@@ -23,8 +25,9 @@ def pair_before(stamps, latest):
     return None
 
 
-def recorded_pair(config, name, frame, after):
-    case = taught.asset(config, name + "-wrist.npz")
+def recorded_pair(config, name, frame, after, spec):
+    case = (taught.arrays(spec["wrist_path"], spec["wrist_sha256"])
+            if "wrist_path" in spec else taught.asset(config, name + "-wrist.npz"))
     stamps, offsets = case["stamps"], case["offsets"]
     info = taught.bundle(config)
     expected = info["origin_ns"] + frame * (10**9 // info["fps"])
@@ -52,7 +55,7 @@ def live_pair(config, side, job, after, stop):
                 if pair:
                     measured = [joint_at(int(stamps[j]), joints) for j in pair]
                     if all(q is not None and abs(q[0]-stamps[j]) <= 50_000_000 for j,q in zip(pair, measured)):
-                        return [(int(stamps[j]), frames[j][1], q[1]) for j,q in zip(pair, measured)]
+                        return [(int(stamps[j]), frames[j][1], q[1]) for j,q in zip(pair, measured)], joints
         if time.monotonic() >= deadline:
             raise ObservationUnavailable("把持側の手首画像と関節実測を同期できませんでした")
         stop.wait(.008)
@@ -60,7 +63,9 @@ def live_pair(config, side, job, after, stop):
 
 
 class GraspMasks:
-    def __init__(self):
+    def __init__(self, cup_detector, cup_identity):
+        self.cup_detector = cup_detector
+        self.cup_identity = cup_identity
         self.models = {}
         self.masks = OrderedDict()
         self.camera = None
@@ -68,6 +73,11 @@ class GraspMasks:
     @torch.inference_mode()
     def prepare(self, config, name):
         spec = config["grasps"][name]
+        if spec["policy"] == "cup_path":
+            if (spec["mask_sha256"] != self.cup_identity["detector_sha256"] or
+                    config["camera_sha256"] != self.cup_identity["camera_sha256"]):
+                raise ValueError("Tea bowl detector or wrist camera differs from training")
+            return
         if self.camera is None:
             taught.checked(Path("/reference/visual_servo_dp/camera.json"), config["camera_sha256"])
             self.camera = Camera()
@@ -91,10 +101,13 @@ class GraspMasks:
         keys = [(key, session, stamp) for stamp, _, _ in pair]
         needed = [(k, row[1]) for k,row in zip(keys, pair) if k not in self.masks]
         if needed:
-            images = np.stack([cv2.cvtColor(self.camera.decode(jpeg, hand), cv2.COLOR_BGR2RGB) for _,jpeg in needed])
-            rgb = torch.from_numpy(images).cuda().permute(0,3,1,2)
-            with torch.autocast("cuda", dtype=torch.float16):
-                masks = (self.models[key](rgb) > 0).cpu().numpy()
+            if spec["policy"] == "cup_path":
+                masks = cup_masks(self.cup_detector, [jpeg for _, jpeg in needed], hand)
+            else:
+                images = np.stack([cv2.cvtColor(self.camera.decode(jpeg, hand), cv2.COLOR_BGR2RGB) for _,jpeg in needed])
+                rgb = torch.from_numpy(images).cuda().permute(0,3,1,2)
+                with torch.autocast("cuda", dtype=torch.float16):
+                    masks = (self.models[key](rgb) > 0).cpu().numpy()
             for (k, _), mask in zip(needed, masks):
                 packed = zlib.compress(np.packbits(mask).tobytes(), 1)
                 self.masks[k] = bool(mask.any()), base64.b64encode(packed).decode()
@@ -111,20 +124,43 @@ class GraspMasks:
     def history(self, config, job, stop, worker):
         args = job["args"]
         name, frame = args["target"], args["frame"]
-        spec = config["grasps"][name]
-        if not spec["start_frame"] <= frame < spec["end_frame"]:
+        spec = grasp_window(config, name, taught.ROOT)
+        guided = "wrist_path" in spec
+        limit = spec["recorded_until_frame"] if guided and job["mode"] == "recorded" else None
+        if (frame < spec["start_frame"] or (limit is not None and frame > limit)
+                or (not guided and frame >= spec["end_frame"])):
             raise ValueError("Observation requested outside the grasp window")
         worker.submit(self.prepare, config, name).result()
 
+        joint_history = []
         def acquire(after):
+            nonlocal joint_history
             if job["mode"] == "recorded":
-                pair = recorded_pair(config, name, frame, after)
+                if spec["policy"] == "cup_path" and not guided:
+                    samples = recorded_cup_history(config, name, frame, after+1)
+                    pair = [(s.monotonic_ns, s.cameras[0].jpeg, s.joints) for s in samples]
+                else:
+                    pair = recorded_pair(config, name, frame, after, spec)
             else:
-                pair = live_pair(config, spec["side"], job, after, stop)
+                pair, joint_history = live_pair(config, spec["side"], job, after, stop)
             return pair[-1][0], pair
         def evaluate(pair):
             return worker.submit(self.segment, config, name, pair, job["run_id"]).result()
-        label = {"kettle":"やかん（左手首）", "chakin":"茶巾（右手首）"}[name]
+        label = {"kettle":"やかん（左手首）", "chakin":"茶巾（右手首）",
+                 "right-cup":"茶碗（右手首）", "left-cup":"茶碗（左手首）"}[name]
         pair, masks = find_target(label, config["detection_attempts"], args["after_ns"], stop, acquire, evaluate)
+        extra = {}
+        if guided:
+            current = pair[-1][0]
+            # Return every available measured pose between policy updates. The final aligned
+            # joints already travel in the image pair. No history before the handoff is needed.
+            lookback_ns = round((config["grasp_control"]["settled_seconds"] + 2/config["reference"]["fps"])*1e9)
+            since = max(args["after_ns"], current-lookback_ns)
+            if job["mode"] == "recorded":
+                case = taught.arrays(spec["wrist_path"],spec["wrist_sha256"])
+                start = np.searchsorted(case["stamps"],since,side="right")
+                end = np.searchsorted(case["stamps"],current)
+                joint_history = zip(case["stamps"][start:end],case["joints"][start:end])
+            extra["settling_joints"] = [(int(t),q.tolist()) for t,q in joint_history if since < t < current]
         return dict(target=name, side=spec["side"], mask_sha256=spec["mask_sha256"], observed_ns=pair[-1][0],
-                    stamps=[row[0] for row in pair], joints=[row[2].tolist() for row in pair], masks=masks)
+                    stamps=[row[0] for row in pair], joints=[row[2].tolist() for row in pair], masks=masks, **extra)

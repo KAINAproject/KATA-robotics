@@ -1,0 +1,458 @@
+{
+  "actions": [
+    {
+      "hand": "right",
+      "action": "grasp",
+      "object": "bowl",
+      "destination": null,
+      "start_s": 8,
+      "end_s": 14,
+      "event_s": 11,
+      "confidence": "high",
+      "evidence": "右端の茶碗の縁で指が10–13秒に閉じ、茶碗が持ち上がる。",
+      "candidate": 1,
+      "finger_event_id": "R1",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 10.0,
+        "to_s": 15.0,
+        "from_deg": 0.0,
+        "to_deg": 37.0,
+        "id": "R1",
+        "event_s": 11.0
+      }
+    },
+    {
+      "hand": "right",
+      "action": "place",
+      "object": "bowl",
+      "destination": "center_table",
+      "start_s": 24,
+      "end_s": 36,
+      "event_s": 32,
+      "confidence": "high",
+      "evidence": "中央手前へ下降し、30–33秒に指が開く。手が上がっても茶碗が残る。",
+      "candidate": 1,
+      "finger_event_id": "R2",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 29.0,
+        "to_s": 33.0,
+        "from_deg": 37.0,
+        "to_deg": 0.0,
+        "id": "R2",
+        "event_s": 32.0
+      }
+    },
+    {
+      "hand": "left",
+      "action": "grasp",
+      "object": "kettle",
+      "destination": null,
+      "start_s": 48,
+      "end_s": 57,
+      "event_s": 52,
+      "confidence": "high",
+      "evidence": "左奥のやかんの取っ手で屈曲値が1から73に上がり、やかんが台座を離れる。",
+      "candidate": 2,
+      "finger_event_id": "L1",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 51.0,
+        "to_s": 53.0,
+        "from_deg": 1.0,
+        "to_deg": 79.0,
+        "id": "L1",
+        "event_s": 52.0
+      }
+    },
+    {
+      "hand": "left",
+      "action": "pour",
+      "object": "kettle",
+      "destination": "bowl",
+      "start_s": 56,
+      "end_s": 66,
+      "event_s": 61,
+      "confidence": "medium",
+      "evidence": "中央カメラの原画で57–59秒に注ぎ口が茶碗へ向かい、60–62秒に下向きとなる。63–66秒に水平へ戻る。流れ・着水は確認できない。",
+      "tilt_window_s": [
+        57,
+        60
+      ],
+      "return_window_s": [
+        63,
+        66
+      ],
+      "liquid_visible": false,
+      "palm_tilt_check": {
+        "reference_s": 58,
+        "tilted_s": 61,
+        "tilt_change_deg": 22.8,
+        "return_s": 63,
+        "residual_deg": 6.7
+      },
+      "candidate": 2,
+      "geometry_tilt": {
+        "start_s": 58.0,
+        "peak_s": 61.0,
+        "return_s": 63.0,
+        "swing_deg": 22.8,
+        "residual_deg": 6.7
+      },
+      "geometry_note": "手首の傾きと戻りは受け器の映像と一致する。液体の移動は判別できない。"
+    },
+    {
+      "hand": "left",
+      "action": "place",
+      "object": "kettle",
+      "destination": "rear_left_stand",
+      "start_s": 67,
+      "end_s": 80,
+      "event_s": 77,
+      "confidence": "high",
+      "evidence": "元の台座上にやかんを戻し、76–78秒に指が開く。80秒に左手が離れ、やかんが残る。",
+      "candidate": 2,
+      "finger_event_id": "L2",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 76.0,
+        "to_s": 78.0,
+        "from_deg": 79.0,
+        "to_deg": 1.0,
+        "id": "L2",
+        "event_s": 77.0
+      }
+    },
+    {
+      "hand": "left",
+      "action": "grasp",
+      "object": "bowl",
+      "destination": null,
+      "start_s": 92,
+      "end_s": 100,
+      "event_s": 95,
+      "confidence": "high",
+      "evidence": "茶碗の縁を挟み95–97秒に屈曲が増加する。100秒に茶碗が卓上を離れている。",
+      "candidate": 3,
+      "finger_event_id": "L3",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 94.0,
+        "to_s": 97.0,
+        "from_deg": 1.0,
+        "to_deg": 70.0,
+        "id": "L3",
+        "event_s": 95.0
+      }
+    },
+    {
+      "hand": "left",
+      "action": "discard",
+      "object": "bowl",
+      "destination": "waste_bowl",
+      "start_s": 106,
+      "end_s": 114,
+      "event_s": 110,
+      "confidence": "medium",
+      "evidence": "左端の黒い建水に茶碗の縁を近づけ、原画で109–111秒に口がカメラ側を向く。112–114秒に傾きが戻る。水流は確認できない。",
+      "tilt_window_s": [
+        108,
+        110
+      ],
+      "return_window_s": [
+        111,
+        114
+      ],
+      "liquid_visible": false,
+      "palm_tilt_check": {
+        "reference_s": 108,
+        "tilted_s": 111,
+        "tilt_change_deg": 40.9,
+        "return_s": 113,
+        "residual_deg": 7.7
+      },
+      "candidate": 3,
+      "geometry_tilt": {
+        "start_s": 109.0,
+        "peak_s": 111.0,
+        "return_s": 116.0,
+        "swing_deg": 38.0,
+        "residual_deg": 1.4
+      },
+      "geometry_note": "手首の傾きと戻りは受け器の映像と一致する。液体の移動は判別できない。"
+    },
+    {
+      "hand": "left",
+      "action": "place",
+      "object": "bowl",
+      "destination": "center_table",
+      "start_s": 118,
+      "end_s": 132,
+      "event_s": 127,
+      "confidence": "high",
+      "evidence": "茶碗を前中央へ下ろし、126–128秒に左指が開く。130秒の退避後も茶碗が残る。",
+      "candidate": 3,
+      "finger_event_id": "L4",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 123.0,
+        "to_s": 131.0,
+        "from_deg": 65.0,
+        "to_deg": 1.0,
+        "id": "L4",
+        "event_s": 127.0
+      }
+    },
+    {
+      "hand": "right",
+      "action": "other",
+      "object": "unknown",
+      "destination": null,
+      "start_s": 134,
+      "end_s": 136,
+      "event_s": 135,
+      "confidence": "high",
+      "evidence": "茶巾に届く前の空中で屈曲が2から35へ増加する。対象の追従は見えない。",
+      "kind": "preshape",
+      "candidate": 4,
+      "finger_event_id": "R3",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 133.0,
+        "to_s": 135.0,
+        "from_deg": 0.0,
+        "to_deg": 35.0,
+        "id": "R3",
+        "event_s": 135.0
+      },
+      "geometry_note": "空中で手を閉じ始めた段階で、茶巾の把持はR4。"
+    },
+    {
+      "hand": "right",
+      "action": "grasp",
+      "object": "cloth",
+      "destination": null,
+      "start_s": 140,
+      "end_s": 150,
+      "event_s": 143,
+      "confidence": "high",
+      "evidence": "白い茶巾を挟む位置で屈曲が約37から64へ増加し、148秒に茶巾が右手に付いて上がる。",
+      "candidate": 4,
+      "finger_event_id": "R4",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 140.0,
+        "to_s": 143.0,
+        "from_deg": 37.0,
+        "to_deg": 64.0,
+        "id": "R4",
+        "event_s": 142.0
+      },
+      "geometry_note": "幾何の半値は142秒。茶巾との接触後、右手に追従するのは148秒。"
+    },
+    {
+      "hand": "right",
+      "action": "place",
+      "object": "cloth",
+      "destination": "bowl",
+      "start_s": 152,
+      "end_s": 160,
+      "event_s": 158,
+      "confidence": "high",
+      "evidence": "茶碗上に運んで下降し、157–159秒に指を開く。160秒に茶巾が茶碗の中に残る。",
+      "candidate": 4,
+      "finger_event_id": "R5",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 155.0,
+        "to_s": 160.0,
+        "from_deg": 59.0,
+        "to_deg": 18.0,
+        "id": "R5",
+        "event_s": 158.0
+      }
+    },
+    {
+      "hand": "right",
+      "action": "other",
+      "object": "unknown",
+      "destination": null,
+      "start_s": 164,
+      "end_s": 166,
+      "event_s": 165,
+      "confidence": "high",
+      "evidence": "茶筅に届く前の空中で右の指屈曲が13から34へ増加する。",
+      "kind": "preshape",
+      "candidate": 5,
+      "finger_event_id": "R6",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 164.0,
+        "to_s": 165.0,
+        "from_deg": 18.0,
+        "to_deg": 34.0,
+        "id": "R6",
+        "event_s": 165.0
+      },
+      "geometry_note": "空中で指を曲げる予備動作。茶筅が追従するのはR7の後。"
+    },
+    {
+      "hand": "right",
+      "action": "grasp",
+      "object": "whisk",
+      "destination": null,
+      "start_s": 176,
+      "end_s": 192,
+      "event_s": 183,
+      "confidence": "high",
+      "evidence": "茶筅に合わせ177–183秒に段階的に指を閉じる。180–190秒に補助者の手が根元付近を支える。190–192秒に茶筅が右手と移動し黒い支持具が卓上に残る。",
+      "close_window_s": [
+        177,
+        188
+      ],
+      "assisted": true,
+      "candidate": 5,
+      "finger_event_id": "R7",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 176.0,
+        "to_s": 182.0,
+        "from_deg": 35.0,
+        "to_deg": 57.0,
+        "id": "R7",
+        "event_s": 178.0
+      },
+      "geometry_note": "半値178秒。その後も補助者が茶筅を支え、190–192秒に右手に追従した。"
+    },
+    {
+      "hand": "right",
+      "action": "place",
+      "object": "whisk",
+      "destination": "bowl",
+      "start_s": 196,
+      "end_s": 212,
+      "event_s": 210,
+      "confidence": "high",
+      "evidence": "茶筅を茶碗に下ろす。206–208秒に補助者が茶筅を支え位置を調整。209–212秒に右手が開いて退き、茶筅と茶巾が茶碗に残る。",
+      "assisted": true,
+      "candidate": 5,
+      "finger_event_id": "R8",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 208.0,
+        "to_s": 212.0,
+        "from_deg": 57.0,
+        "to_deg": 2.0,
+        "id": "R8",
+        "event_s": 211.0
+      },
+      "geometry_note": "半値211秒。茶碗への到達や補助者の接触は開放より前。"
+    },
+    {
+      "hand": "right",
+      "action": "grasp",
+      "object": "caddy",
+      "destination": null,
+      "start_s": 224,
+      "end_s": 234,
+      "event_s": 228,
+      "confidence": "high",
+      "evidence": "右手首視点で金の飾りの棗が手元にある。225–229秒に指が閉じ、232–237秒に元の位置から右へ動く。",
+      "candidate": 6,
+      "finger_event_id": "R9",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 224.0,
+        "to_s": 228.0,
+        "from_deg": 1.0,
+        "to_deg": 37.0,
+        "id": "R9",
+        "event_s": 228.0
+      }
+    },
+    {
+      "hand": "right",
+      "action": "place",
+      "object": "caddy",
+      "destination": "rear_center_table",
+      "start_s": 236,
+      "end_s": 246,
+      "event_s": 241,
+      "confidence": "high",
+      "evidence": "右手を下ろして240–242秒に指を開く。244秒以降、棗は元の位置より右、茶筅の黒い支持具の横に残る。",
+      "candidate": 6,
+      "finger_event_id": "R10",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 240.0,
+        "to_s": 242.0,
+        "from_deg": 37.0,
+        "to_deg": 0.0,
+        "id": "R10",
+        "event_s": 241.0
+      }
+    },
+    {
+      "hand": "left",
+      "action": "grasp",
+      "object": "waste_bowl",
+      "destination": null,
+      "start_s": 254,
+      "end_s": 260,
+      "event_s": 258,
+      "confidence": "medium",
+      "evidence": "左手が黒い建水の手前縁に接し、257–258秒に屈曲1→15。建水が手とともに手前へ移動する。持ち上げたかは不明。",
+      "lift_observed": null,
+      "candidate": 7,
+      "finger_event_id": "L5",
+      "geometry_change": {
+        "change": "flex",
+        "from_s": 256.0,
+        "to_s": 258.0,
+        "from_deg": 1.0,
+        "to_deg": 15.0,
+        "id": "L5",
+        "event_s": 257.0
+      },
+      "geometry_note": "半値257秒。浅い屈曲と物体の追従を確認したが、卓面から浮いたかは不明。"
+    },
+    {
+      "hand": "left",
+      "action": "place",
+      "object": "waste_bowl",
+      "destination": "front_left_table",
+      "start_s": 260,
+      "end_s": 266,
+      "event_s": 262,
+      "confidence": "high",
+      "evidence": "黒い建水が左手前に移り、262–263秒に指が開く。264秒に建水が卓上に残り、266–267.2秒には両手が退く。",
+      "candidate": 7,
+      "finger_event_id": "L6",
+      "geometry_change": {
+        "change": "extend",
+        "from_s": 261.0,
+        "to_s": 263.0,
+        "from_deg": 15.0,
+        "to_deg": 1.0,
+        "id": "L6",
+        "event_s": 262.0
+      }
+    }
+  ],
+  "episode": 6,
+  "duration_s": 267.2,
+  "timing": "教示先頭基準の概算秒。開始・終了は局所的な相互作用の観測範囲、event_sは代表時刻。",
+  "notes": [
+    "原画は中央映像の55–67秒と105–115秒を1秒ごとに確認。全区間で中央と左右手首の2秒刻みと指屈曲1秒刻みを照合した。",
+    "pour/discardは姿勢と受け器から推定した所作。液体の移動量や流出は未確認。",
+    "茶筅は補助者が操作に関与。補助者の接触だけをロボットによる再把持には数えていない。",
+    "最後の建水は持ち上げず引き寄せた可能性がある。開放後の位置は確認できる。"
+  ],
+  "source": {
+    "source": "sadoCompletev0.1",
+    "episode": 6,
+    "origin_ns": 1796282113730025947,
+    "recording_manifest_sha256": "57a0f846ed1e911c86158e3f5af888c4e24deba05c0797f2ad5032c555f4d415"
+  }
+}

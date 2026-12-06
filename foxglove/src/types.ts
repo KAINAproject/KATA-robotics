@@ -10,6 +10,7 @@ export type Run = {
   step?: number;
   skill?: string;
   skill_name?: string;
+  current_actions?: { name: string }[];
 };
 export type Recording = Run & {
   counts?: Record<string, number>;
@@ -33,6 +34,7 @@ export type Call = {
   step: number;
   skill: string;
   name: string;
+  task_name?: string | null;
   module: string;
   at: number;
   state: string;
@@ -74,9 +76,37 @@ export interface ObservedObject {
   id: string;
   label: string;
   position_m: XYZ;
-  bounds_m: [XYZ, XYZ];
+  bounds_m?: [XYZ, XYZ];
   planning_position_m?: XYZ;
+  position_source?: "observed" | "hand_estimate" | "last_seen" | "last_estimate";
+  observed_ns?: string;
+  model_size_m?: XYZ;
+  orientation_xyzw?: [number, number, number, number];
+  orientation_source?: "mesh_fit" | "mesh_landmarks" | "rim_fit" | "table_support" | "hand_estimate" | "last_seen" | "last_estimate";
+  orientation_constraint?: "full" | "axis_only" | "symmetric" | "ambiguous";
+  orientation_observed_ns?: string;
 }
+export type ObjectDisplay = "markers" | "models" | "off";
+export interface DisplayLayers {
+  cloud: boolean;
+  objects: ObjectDisplay;
+}
+
+export function displayLayers(initial: unknown): DisplayLayers {
+  const saved = (initial as { layers?: Partial<DisplayLayers> } | null)?.layers;
+  return {
+    cloud: typeof saved?.cloud === "boolean" ? saved.cloud : true,
+    objects: saved?.objects === "markers" || saved?.objects === "off" ? saved.objects : "models",
+  };
+}
+
+export const FONT_SIZE_PERCENTAGES: readonly number[] = [75, 90, 100, 110, 125, 150, 175, 200];
+
+export function savedFontSizePercent(initial: unknown): number {
+  const percent = (initial as { fontSizePercent?: unknown } | null)?.fontSizePercent;
+  return typeof percent === "number" && FONT_SIZE_PERCENTAGES.includes(percent) ? percent : 100;
+}
+
 export type CloudData = {
   run_id?: string;
   session?: string;

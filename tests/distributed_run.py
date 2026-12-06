@@ -37,11 +37,16 @@ def verify(url, runs, failure=None):
             time.sleep(.1)
         raise TimeoutError("Task did not reach the expected step")
 
+    def start_with_plan(body):
+        api("start", body)
+        run = wait(body["request_id"], lambda r:r.get("understanding", {}).get("state") == "ready", 600)
+        assert run["understanding"]["model"].startswith("qwen4")
+
     assert api("status")["mode"] == "recorded"
     if failure:
         rid = str(uuid4())
         table = failure == "empty_table"
-        api("start", {"request_id":rid, "task":"test-empty-table" if table else "test-empty-wrist"})
+        start_with_plan({"request_id":rid, "task":"test-empty-table" if table else "test-empty-wrist"})
         run = wait(rid, lambda run: run["state"] == "error", 90)
         directory = runs / rid
         if table:
@@ -70,7 +75,7 @@ def verify(url, runs, failure=None):
 
     rid = str(uuid4())
     start = {"request_id":rid,"task":"sadocupyakan-v2"}
-    api("start", start)
+    start_with_plan(start)
     wait(rid, lambda run: run.get("skill") == "correct-cup-wrist-dp", 45)
     time.sleep(.2)
     api("stop", {"run_id":rid})
@@ -91,7 +96,7 @@ def verify(url, runs, failure=None):
     print("Web home: Executor completed a single simulated home segment", flush=True)
 
     rid = str(uuid4())
-    api("start", {"request_id":rid,"task":"sadocupyakan-v2"})
+    start_with_plan({"request_id":rid,"task":"sadocupyakan-v2"})
     run = wait(rid, lambda run: run["state"] == "complete", 150)
     check_replay(run, runs / rid)
 

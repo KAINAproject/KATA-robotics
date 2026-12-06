@@ -14,6 +14,10 @@ class Conflict(Exception):
     pass
 
 
+class TaskUnderstandingError(RuntimeError):
+    code = "task_understanding_failed"
+
+
 def read(path):
     return json.loads(path.read_text())
 
@@ -31,11 +35,15 @@ class TaskCatalog:
         self.tasks = {}
         for path in sorted((library / "tasks").glob("*.json")):
             task = read(path)
-            if task["id"] != path.stem or not task["steps"]:
+            if task["id"] != path.stem or bool(task.get("steps")) == bool(task.get("teaching_events")):
                 raise ValueError(f"Invalid task: {path.name}")
             self.tasks[task["id"]] = task
         for task in self.tasks.values():
-            self.expand(task["steps"], (task["id"],))
+            if "teaching_events" in task:
+                if task.get("profile") not in self.profiles:
+                    raise ValueError("Unknown teaching profile")
+            else:
+                self.expand(task["steps"], (task["id"],))
 
     def expand(self, steps, stack=()):
         result = []
@@ -64,18 +72,22 @@ class TaskCatalog:
     def steps(self, task_id, action):
         if task_id not in self.tasks or action not in {"start", "home"}:
             raise ValueError("タスクまたは操作が見つかりません")
-        steps = self.tasks[task_id]["steps"]
+        task = self.tasks[task_id]
         if action == "home":
-            return [{"skill": "reference-home-v1", "profile": steps[0]["profile"]}]
-        return self.expand(steps)
+            profile = task["profile"] if "teaching_events" in task else task["steps"][0]["profile"]
+            return [{"skill": "reference-home-v1", "profile": profile}]
+        if "teaching_events" in task:
+            raise ValueError("通し教示のスキル列はQwenのタスク計画から取得します")
+        return self.expand(task["steps"])
 
 
 class TaskRunner:
-    def __init__(self, library, runs, mode, run_step):
+    def __init__(self, library, runs, mode, run_step, planner=None):
         if mode not in {"recorded", "live"}:
             raise ValueError("KATA_MODE must be recorded or live")
         self.catalog = TaskCatalog(library)
         self.runs, self.mode, self.run_step = runs, mode, run_step
+        self.planner = planner
         runs.mkdir(parents=True, exist_ok=True)
         self.lock = RLock()
         self.worker = None
@@ -88,6 +100,8 @@ class TaskRunner:
             if self.current["state"] in {"running", "stopping"}:
                 (runs / self.current["run_id"] / "cancelled").touch()
                 self.current.update(state="interrupted", message="実行器が再起動しました")
+                if self.current.get("understanding", {}).get("state") == "planning":
+                    self.current["understanding"]["state"] = "interrupted"
                 self._save()
 
     def _save(self):
@@ -99,7 +113,15 @@ class TaskRunner:
             return dict(mode=self.mode, tasks=tasks, run=copy.deepcopy(self.current))
 
     def start(self, task_id, action, request_id):
-        steps = self.catalog.steps(task_id, action)
+        if task_id not in self.catalog.tasks or action not in {"start","home"}:
+            raise ValueError("タスクまたは操作が見つかりません")
+        task = self.catalog.tasks[task_id]
+        planned = action == "start" and self.planner is not None
+        if planned and "teaching_events" in task:
+            steps, profiles = [], {task["profile"]}
+        else:
+            steps = self.catalog.steps(task_id, action)
+            profiles = {step["profile"] for step in steps}
         run_id = str(UUID(request_id))
         with self.lock:
             dest = self.runs / run_id
@@ -118,38 +140,79 @@ class TaskRunner:
                 raise Conflict("この実行IDは使用済みです") from None
             snapshots = dest / "profiles"
             snapshots.mkdir(exist_ok=True)
-            for name in {step["profile"] for step in steps}:
+            for name in profiles:
                 write(snapshots / (name + ".json"), read(self.catalog.profiles[name]))
             self.stop = RunSignal()
             self.current = dict(run_id=run_id, task=task_id, action=action, mode=self.mode,
                                 state="running", message="準備中", results=[], started_ns=time.time_ns())
+            if planned:
+                self.current.update(understanding={"state":"planning"}, message="実行計画を準備中")
             self._save()
             write(self.runs / "latest.json", {"run_id": run_id})
-            self.worker = Thread(target=self._run, args=(steps, dest), name="kata-task")
+            self.worker = Thread(target=self._run, args=(task, steps, planned, dest), name="kata-task")
             self.worker.start()
             return copy.deepcopy(self.current)
 
     def _progress(self, message):
         with self.lock:
             if not self.stop.is_set():
-                self.current["message"] = message
+                names = [a["name"] for a in self.current.get("current_actions", [])]
+                self.current["message"] = " · ".join([*names, message])
                 self._save()
 
-    def _run(self, steps, dest):
+    def _accept_plan(self, task, recipe, dest):
+        try:
+            plan = self.planner(task, recipe, dest, self.mode, self.stop)
+            if self.stop.is_set():
+                raise InterruptedError()
+            if (plan["schema"] != "kata-task-plan-v1" or plan["task"] != task["id"] or not plan["steps"]
+                    or any(not (dest/"profiles"/(s["profile"]+".json")).is_file() for s in plan["steps"])):
+                raise ValueError("Task plan and run profiles differ")
+            steps = self.catalog.expand(plan["steps"])
+            actions = {a["id"]:a for a in plan["actions"]}
+            if any(i not in actions for step in steps for i in step["action_ids"]):
+                raise ValueError("Unknown action in task plan")
+            write(dest/"task-plan.json",plan)
+            with self.lock:
+                self.current["understanding"] = dict(state="ready", model=plan["model"],
+                    input_sha256=plan["input_sha256"], action_count=len(actions), steps=len(steps))
+                if "plan_result" in plan:
+                    self.current["understanding"]["plan_result"] = plan["plan_result"]
+                self._save()
+            return steps, actions
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            raise TaskUnderstandingError(f"Qwenのタスク理解に失敗しました。{exc}") from exc
+
+    def _run(self, task, steps, planned, dest):
         terminal = "complete"
         message = "初期姿勢の処理が完了しました" if self.current["action"] == "home" else "再生処理が完了しました"
         problem = None
         inputs = {}
+        actions = {}
+        dispatched = False
         owner = (dest / "owner.lock").open("a")
         fcntl.flock(owner, fcntl.LOCK_EX)
         try:
+            if planned:
+                steps, actions = self._accept_plan(task, steps, dest)
             for i, step in enumerate(steps):
                 if self.stop.is_set():
                     raise InterruptedError()
                 with self.lock:
                     self.current.update(step=i + 1, skill=step["skill"])
+                    if planned:
+                        ids = step["action_ids"]
+                        following = next((s["action_ids"] for s in steps[i+1:]
+                                          if s["action_ids"] and s["action_ids"] != ids), [])
+                        self.current["current_actions"] = [actions[k] for k in ids]
+                        self.current["next_actions"] = [actions[k] for k in following]
                     self._save()
                 skill = dict(self.catalog.skills[step["skill"]], id=step["skill"], args=step.get("args", {}), inputs=inputs.copy())
+                if planned:
+                    skill["task_name"] = "・".join(actions[k]["name"] for k in step["action_ids"])
+                dispatched = True
                 result = self.run_step(skill,
                                        self.catalog.profiles[step["profile"]], self.mode,
                                        dest / f"step-{i + 1}", self.stop, self._progress)
@@ -163,7 +226,7 @@ class TaskRunner:
             problem = exc
         finally:
             try:
-                if hasattr(self.run_step, "finish"):
+                if dispatched and hasattr(self.run_step, "finish"):
                     summary = self.run_step.finish(dest, self.mode, problem is not None or self.stop.is_set())
                     if summary:
                         with self.lock:
@@ -183,6 +246,12 @@ class TaskRunner:
                     error = {"code": getattr(problem, "code", "execution_error")}
                     if isinstance(problem, TargetNotDetected):
                         error.update(source=problem.source, attempts=problem.attempts)
+                if self.current.get("understanding", {}).get("state") == "planning":
+                    self.current["understanding"]["state"] = terminal
+                if planned:
+                    self.current["next_actions"] = []
+                    if terminal == "complete":
+                        self.current["current_actions"] = []
                 self.current.update(state=terminal, message=message, error=error, ended_ns=time.time_ns())
                 try:
                     self._save()
@@ -196,7 +265,7 @@ class TaskRunner:
             if self.worker is not None:
                 self.stop.set()
                 (self.runs / run_id / "cancelled").touch()
-                if hasattr(self.run_step, "cancel"):
+                if self.current.get("step") and hasattr(self.run_step, "cancel"):
                     self.run_step.cancel(self.runs / run_id, self.mode)
                 self.current.update(state="stopping", message="停止中")
                 self._save()

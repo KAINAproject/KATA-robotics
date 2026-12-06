@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Export a camera and measured-hand observation bundle from one recorded MCAP episode."""
+import argparse
+from bisect import bisect_left
+import csv
+from hashlib import file_digest
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+from rosbags.rosbag2 import Reader
+
+from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
+from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
+from policies.reference_replay.pinocchio_ik import TablePinocchioIK
+
+CAMERAS = ["/camera/center/rgb", "/camera/wrist/left/rgb", "/camera/wrist/right/rgb"]
+JOINTS = "/joint_states"
+
+
+def checksum(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def sample_grid(end, step):
+    return sorted({*range(0, int(end)+1, step), end})
+
+
+def contact_sheets(output, times, view_times, samples, codec):
+    def tile(raw, width, height):
+        jpg = np.frombuffer(codec.deserialize_compressed_image(raw)["data"], np.uint8)
+        frame = cv2.imdecode(jpg, cv2.IMREAD_REDUCED_COLOR_2)
+        h, w = frame.shape[:2]
+        scale = min(width/w, height/h)
+        w, h = round(w*scale), round(h*scale)
+        image = np.zeros((height, width, 3), np.uint8)
+        top, left = (height-h)//2, (width-w)//2
+        image[top:top+h, left:left+w] = cv2.resize(frame, (w,h), interpolation=cv2.INTER_AREA)
+        return image
+
+    output.mkdir()
+    views = output.parent/"views"
+    views.mkdir()
+    hashes, view_hashes = {}, {}
+    for start in range(0, len(times), 8):
+        sheet = np.full((504, 1056, 3), 28, np.uint8)
+        for j, sec in enumerate(times[start:start+8]):
+            x, y = j%4*264, j//4*252
+            panel = sheet[y:y+252, x:x+264]
+            for label, xy, size in [(f"{sec:g} s", (6,19), .73),
+                                    ("L wrist", (5,179), .39), ("R wrist", (137,179), .39)]:
+                cv2.putText(panel, label, xy, cv2.FONT_HERSHEY_SIMPLEX, size, (255,255,255), 1, cv2.LINE_AA)
+            center, left, right = [samples[c][sec][2] for c in CAMERAS]
+            panel[23:167,4:260] = tile(center, 256, 144)
+            panel[180:252,4:132] = tile(left, 128, 72)
+            panel[180:252,132:260] = tile(right, 128, 72)
+        name = f"sheet-{start//8+1:02d}.jpg"
+        if not cv2.imwrite(str(output/name), sheet, [cv2.IMWRITE_JPEG_QUALITY, 91]):
+            raise OSError(f"Cannot write {name}")
+        hashes[name] = checksum(output/name)
+    for index, sec in enumerate(view_times):
+        center, left, right = [samples[c][sec][2] for c in CAMERAS]
+        view = np.full((480, 512, 3), 28, np.uint8)
+        for label, xy, size in [(f"{sec:g} s", (7,22), .8), ("L wrist", (5,330), .45),
+                                ("R wrist", (261,330), .45)]:
+            cv2.putText(view, label, xy, cv2.FONT_HERSHEY_SIMPLEX, size, (255,255,255), 1, cv2.LINE_AA)
+        view[26:314] = tile(center, 512, 288)
+        view[336:, :256] = tile(left, 256, 144)
+        view[336:, 256:] = tile(right, 256, 144)
+        view_name = f"view-{index:05d}.jpg"
+        if not cv2.imwrite(str(views/view_name), view, [cv2.IMWRITE_JPEG_QUALITY, 91]):
+            raise OSError(f"Cannot write {view_name}")
+        view_hashes[view_name] = checksum(views/view_name)
+    return hashes, view_hashes
+
+
+def hand_tables(output, samples, times, codec):
+    model = TablePinocchioIK(np.eye(4))
+    with (output/"hand-motion.csv").open("w") as motion, (output/"palm-up.csv").open("w") as up:
+        joints = csv.writer(motion, lineterminator="\n")
+        gravity = csv.writer(up, lineterminator="\n")
+        joints.writerow(["t_s", *(f"{s}_{k}" for s in "RL" for k in ("x_cm","y_cm","z_cm","fingers_deg"))])
+        gravity.writerow(["t_s", *(f"{s}_up_{a}" for s in "RL" for a in "xyz")])
+        for sec in times:
+            q = np.asarray(codec.deserialize_joint_state(samples[sec][2], KAINA_POLICY_JOINT_NAMES)["joint_positions"])
+            poses = model.forward(q)
+            values = []
+            for pose, offset in zip(poses, (0,19)):
+                flex = np.rad2deg(abs(q[offset+11:offset+15])).mean()
+                values.extend([*(pose[:3,3]*100), flex])
+            joints.writerow([f"{sec:g}", *map(round, values)])
+            gravity.writerow([f"{sec:g}", *(f"{v:.3f}" for v in poses[:,2,:3].ravel())])
+
+
+def export(root, episode, output):
+    manifest = root/"manifest.json"
+    doc = json.loads(manifest.read_bytes())
+    parts = sorted((s for s in doc["segments"] if s["episode_index"] == episode), key=lambda s:s["first_timestamp_ns"])
+    if not parts or not doc["clean_shutdown"]:
+        raise ValueError("Missing complete episode")
+    origin = parts[0]["first_timestamp_ns"]
+    end = round((parts[-1]["last_timestamp_ns"] - origin)/1e9, 1)
+    image_times = sample_grid(end, 2)
+    grids = {k:sample_grid(end, 1) for k in CAMERAS}
+    grids[JOINTS] = sample_grid(end, 1)
+    samples = {topic:{} for topic in grids}
+    counts = {topic:0 for topic in grids}
+    part_hashes = {}
+    for part in parts:
+        name = part["name"]
+        path = root/name
+        part_hashes[name] = checksum(path/(name + ".mcap"))
+        if part_hashes[name] != part["sha256"]:
+            raise ValueError(f"MCAP checksum differs: {name}")
+        with Reader(path) as bag:
+            for conn, stamp, raw in bag.messages([c for c in bag.connections if c.topic in grids]):
+                topic = conn.topic
+                counts[topic] += 1
+                sec = (stamp - origin)/1e9
+                times, found = grids[topic], samples[topic]
+                i = bisect_left(times, sec)
+                for t in times[max(0,i-1):i+1]:
+                    error = abs(sec-t)
+                    if t not in found or error < found[t][0]:
+                        found[t] = (error, stamp, raw)
+    for topic, times in grids.items():
+        if set(samples[topic]) != set(times):
+            raise ValueError(f"Missing source samples for {topic}")
+    codec = Ros2CdrCodec()
+    images, views = contact_sheets(output/"images", image_times, grids[CAMERAS[0]], samples, codec)
+    hand_tables(output, samples[JOINTS], grids[JOINTS], codec)
+    info = dict(source=root.name, episode=episode, origin_ns=origin, end_s=end,
+                recording_manifest_sha256=checksum(manifest), mcap_sha256=part_hashes, received_messages=counts,
+                image_s=image_times, view_s=grids[CAMERAS[0]], joint_s=grids[JOINTS], image_sha256=images, view_sha256=views,
+                max_abs_offset_ms={k:round(1000*max(v[0] for v in s.values()),2) for k,s in samples.items()},
+                view_stamps_ns={c:[samples[c][t][1] for t in grids[c]] for c in CAMERAS},
+                source_stamps_ns={k:[samples[k][t][1] for t in (image_times if k in CAMERAS else times)]
+                                  for k,times in grids.items()})
+    (output/"observations.json").write_text(json.dumps(info, indent=2)+"\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("recording", type=Path, help="recording directory containing manifest.json")
+    parser.add_argument("episode", type=int)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error("Choose a fresh evidence directory")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=args.output.parent) as tmp:
+        bundle = Path(tmp)/"evidence"
+        bundle.mkdir()
+        export(args.recording, args.episode, bundle)
+        bundle.rename(args.output)

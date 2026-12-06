@@ -3,7 +3,7 @@
   "displayName": "KATA Operator",
   "description": "KATA の推論と教示録画",
   "publisher": "kata",
-  "version": "0.1.4",
+  "version": "0.1.13",
   "license": "UNLICENSED",
   "main": "./dist/extension.js",
   "files": [
@@ -15,7 +15,7 @@
     "foxglove:prepublish": "npm run build",
     "package": "foxglove-extension package",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/desk.cjs"
+    "test": "node --test test/*.cjs"
   },
   "dependencies": {
     "three": "0.160.1"

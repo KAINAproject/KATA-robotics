@@ -1,0 +1,3 @@
+interface:
+  display_name: "KATA 把持の模倣学習"
+  short_description: "手首の教示から把持補正を学習し、開始と収束を録画で検証する"

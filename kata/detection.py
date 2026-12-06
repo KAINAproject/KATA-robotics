@@ -34,6 +34,10 @@ class TargetNotDetected(RuntimeError):
         super().__init__(f"{source}で対象物を検出できませんでした（{attempts}回）。")
 
 
+class GraspNotConverged(RuntimeError):
+    code = "grasp_not_converged"
+
+
 class ObservationUnavailable(RuntimeError):
     code = "observation_unavailable"
 

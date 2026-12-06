@@ -41,7 +41,8 @@ def publish_table():
             metadata = dict(width=width, height=height, rotation_degrees=180, frame_number=number,
                             session_id="synthetic-wrist", monotonic_ns=tick, timestamp_ns=stamp)
             for side,serial in DEFAULT_SERIALS.items():
-                _publish_frame(dirs[side], dict(metadata, serial=serial, camera_name="wrist_"+side,data=blank))
+                _publish_frame(dirs[side], dict(metadata, serial=serial, camera_name="wrist_"+side,
+                                                frame_id=f"wrist_{side}_color_optical_frame", data=blank))
             points = np.empty((0,3),np.float32)
             store.write(points, color.getvalue(), depth, calibration, width, height,
                         host_monotonic_ns=tick, host_timestamp_ns=stamp)

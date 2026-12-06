@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Ask a local vision model for manipulation events in a single teaching episode."""
+import argparse
+import base64
+import csv
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+import sys
+from time import monotonic
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from kata.hand_events import finger_changes, hold_windows, geometry
+
+SYSTEM = """Inspect one recorded bimanual tea demonstration. Return a chronological JSON annotation
+based on what the robot's hands and the objects actually do. There is no prescribed script or count."""
+INSTRUCTIONS = """Read each contact sheet left to right, top row then bottom. Each tile shows its time in
+seconds, the overhead image, then the robot's L and R wrist cameras. L/R in the measurements means robot
+left/right. Visible things may include a caddy (small decorated round tea container), kettle (metal with spout),
+whisk (bamboo), cloth (white folded fabric), bowl (tea bowl), waste_bowl (large waste-water vessel), or other.
+For each hand, use changes in finger flexion as candidate events. Identify what the hand reaches, closes on,
+carries and releases. Check the object immediately before and after and watch for human assistance, a
+pre-shaped hand, a mere touch or a failed pickup. A small opening/flexion or a resting pose is not in itself
+an object event. Track both hands to the last image. Do not assume a customary tea procedure.
+During EACH hold of a vessel, look for a tilt toward another vessel and a return, even if the fingers
+never change. Split pour (adding water to a receiver) and discard (emptying toward a waste destination)
+from grasp and place. Use object for the source vessel and destination for the receiver. Report liquid_visible
+only when the stream is visible; label intent inferred from vessel position and tilt as such.
+Describe grasp from approach through securing the object, place from transport or return through release,
+and pour/discard from moving a held vessel toward the receiver through the tilt and restoration. Use adjoining
+cuts when actions flow directly into one another. Gaps for idle/retreat and overlap across hands are allowed.
+event_s is the observed closure, release or representative tilt, inside start_s..end_s. For place, name
+the destination (e.g. bowl, rear_left_table, center_table, previous_spot or unknown).
+Use other for an unresolved event; unknown is allowed for object or destination. Confidence is for the
+annotation, not a claim of physical grasp success. Give a SHORT observable cue in evidence. No skill IDs.
+Finger values are mean absolute index/middle MP/PIP flexion, in degrees, not contact force.
+The automatically suggested changes in those values have no object or task labels. They can miss events.
+XYZ are measured palm positions in robot coordinates, in cm. If included, 'up' is root vertical
+expressed on the palm axes, multiplied by 100; changes during a hold help locate tilt and restoration."""
+
+ACTIONS = ["grasp", "place", "pour", "discard", "other"]
+OBJECTS = ["bowl", "kettle", "cloth", "whisk", "caddy", "waste_bowl", "other", "unknown"]
+
+
+def choices(values):
+    return {"type": "string", "enum": values}
+
+
+FIELDS = {
+    "hand": choices(["left", "right"]), "action": choices(ACTIONS), "object": choices(OBJECTS),
+    "destination": {"type": ["string", "null"]},
+    **{k: {"type": "number"} for k in ("start_s", "event_s", "end_s")},
+    "liquid_visible": {"type": ["boolean", "null"]},
+    "confidence": choices(["high", "medium", "low"]), "evidence": {"type": "string"},
+}
+SCHEMA = {"type": "object", "properties": {"actions": {"type": "array", "items": {
+    "type": "object", "properties": FIELDS, "required": list(FIELDS), "additionalProperties": False}}},
+    "required": ["actions"], "additionalProperties": False}
+
+
+def table_inputs(data, directory, palm_up, window=None):
+    with (directory / "hand-motion.csv").open() as stream:
+        motion = list(csv.DictReader(stream))
+    times = [float(row["t_s"]) for row in motion]
+    if times != data["joint_s"] or not times or any(b <= a for a, b in zip(times, times[1:])):
+        raise ValueError("Joint rows do not match observation times")
+    poses = {}
+    if palm_up:
+        with palm_up.open() as stream:
+            poses = {float(row["t_s"]): row for row in csv.DictReader(stream)}
+        if set(poses) != set(times):
+            raise ValueError("Palm and joint samples use different clocks")
+    hints = {side: finger_changes(times, [float(row[key + "_fingers_deg"]) for row in motion])
+             for side, key in (("right", "R"), ("left", "L"))}
+    columns = list(motion[0])
+    pose_columns = [side + "_up_" + axis for side in "RL" for axis in "xyz"] if poses else []
+    rows = [",".join(columns + pose_columns)]
+    for i, (t, row) in enumerate(zip(times, motion)):
+        if window and not window[0] <= t <= window[1]:
+            continue
+        if not window and i % 2 and i != len(times)-1:
+            continue
+        values = [row[k] for k in columns]
+        values.extend(str(round(100*float(poses[t][k]))) for k in pose_columns)
+        rows.append(",".join(values))
+    if window:
+        hints = {side:[c for c in changes if c["to_s"] >= window[0] and c["from_s"] <= window[1]]
+                 for side, changes in hints.items()}
+    prompt = (INSTRUCTIONS + f"\nTeaching clock 0..{data['end_s']} seconds.\n"
+              + "Unlabeled finger-change intervals (1 Hz)\n" + json.dumps(hints, separators=(",", ":"))
+              + "\nSampled hand motion\n" + "\n".join(rows))
+    return prompt, hints
+
+
+def save(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def object_schema(fields):
+    return dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
+
+
+CORE = {k:FIELDS[k] for k in ("object", "destination", "start_s", "event_s", "end_s", "confidence", "evidence")}
+CONTACT = {"anyOf": [object_schema(CORE), {"type":"null"}]}
+HOLD_SCHEMA = object_schema(dict(on_close=CONTACT, during_hold=dict(type="array", items=object_schema(
+    dict(CORE, action=choices(["pour","discard"]), liquid_visible={"type":"boolean"}))), on_open=CONTACT))
+
+HOLD_PROMPT = """This is a closer look at ONE candidate grip of the specified robot hand. Each attached
+image contains ONE timestamp, overhead above the two labeled wrist images. Only annotate this hand.
+Independently answer three questions in three JSON slots:
+(1) on_close: What did this hand take hold of? Stop the grasp interval as soon as the grasp is established.
+(2) during_hold: While it remains held, does the vessel tilt toward a distinct receiver then return upright?
+If supported, give a separate pour or discard event for each, the held vessel as object, the receiver as
+destination, and whether you actually see liquid. Empty array if there is no such motion.
+(3) on_open: Where did this hand release or leave the object? Start at the transport/return and end by release.
+Use a separate entry even when a grasp and a release involve the same object, including returning it to
+the same spot. If the hand did not grasp or release anything, use null for that slot. For an actual
+manipulation of an occluded object use unknown with low confidence. A finger angle change can be
+pre-shaping; use the actual contact in the images. A flat, white cloth and a large dark vessel look
+different. Look at the THING MOVING WITH THE HAND and the scene after opening. For each nonnull slot
+report its own start and end within the supplied window and its representative closure/tilt/release time.
+Use null destination for a grasp and name a physical destination for a place, pour or discard.
+Keep evidence short. Skip motions by the other hand or a human. Do not infer water flow from tilt alone."""
+
+
+def submit(args, dest, prompt, image_dir, files, hashes, schema):
+    dest.mkdir(parents=True, exist_ok=True)
+    image_hashes = {f:hashes[f] for f in files}
+    options = dict(temperature=0, seed=42, num_predict=20480, num_ctx=49152)
+    spec = dict(model=args.model, think=True, options=options, system=SYSTEM, prompt=prompt,
+                image_sha256=image_hashes, format=schema, digest=args.digest)
+    request_id = sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+    reply = dest/"answer.json"
+    if reply.exists():
+        recorded_id = json.loads((dest/"run.json").read_bytes())["request_sha256"]
+        if recorded_id != request_id:
+            previous = json.loads((dest/"request.json").read_bytes())
+            if sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest() != recorded_id:
+                raise ValueError("Recorded request checksum differs in " + str(dest))
+            # Ollama receives ordered JPEG bytes. Re-exporting can renumber identical frames.
+            saved_images = list(previous.pop("image_sha256").values())
+            if (saved_images != list(image_hashes.values())
+                    or previous != {k:v for k,v in spec.items() if k != "image_sha256"}):
+                raise ValueError("Different input already recorded in " + str(dest))
+        return json.loads(reply.read_bytes())
+    encoded = []
+    for name in files:
+        image = (image_dir/name).read_bytes()
+        if sha256(image).hexdigest() != hashes[name]:
+            raise ValueError(f"Image differs from observation manifest: {name}")
+        encoded.append(base64.b64encode(image).decode())
+    save(dest/"request.json", spec)
+    body = dict(model=args.model, think=True, stream=True, format=schema, options=options, keep_alive="30m",
+                messages=[dict(role="system", content=SYSTEM), dict(role="user", content=prompt, images=encoded)])
+    request = Request(args.endpoint.rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
+                      headers={"Content-Type":"application/json"})
+    start = monotonic()
+    content = []
+    thinking_used = False
+    final = {}
+    with urlopen(request, timeout=2400) as stream:
+        for line in stream:
+            event = json.loads(line)
+            if "error" in event:
+                raise RuntimeError(event["error"])
+            message = event.get("message", {})
+            thinking_used |= bool(message.get("thinking"))
+            content.append(message.get("content",""))
+            if event.get("done"):
+                final = event
+    answer = "".join(content)
+    stats = {k:final.get(k) for k in ("done_reason","prompt_eval_count","eval_count")}
+    save(dest/"run.json", dict(**stats, request_sha256=request_id, thinking_used=thinking_used,
+                               elapsed_s=round(monotonic()-start, 2)))
+    (dest/"answer.txt").write_text(answer)
+    if final.get("done_reason") != "stop":
+        raise RuntimeError("Incomplete model answer in " + str(dest))
+    result = json.loads(answer)
+    save(reply, result)
+    return result
+
+
+# The model selects a directed vessel relation. A tea bowl and a waste-water
+# receiver have distinct roles in the action vocabulary used by Executor.
+TILT_RELATIONS = {
+    "tip_into_tea_bowl": ("pour", "bowl"),
+    "tip_into_waste_bowl": ("discard", "waste_bowl"),
+    "tip_into_kettle": ("pour", "kettle"),
+    "tip_into_other_serving_vessel": ("pour", None),
+    "tip_into_other_waste_receiver": ("discard", None),
+    "carry_or_reorient": ("other", None),
+    "unresolved": ("uncertain", None),
+}
+TILT_SCHEMA = object_schema(dict(object=FIELDS["object"], relation=choices(list(TILT_RELATIONS)),
+    other_receiver=FIELDS["destination"], liquid_visible={"type":"boolean"},
+    confidence=FIELDS["confidence"], evidence=FIELDS["evidence"]))
+
+
+def vessel_review(answer):
+    relation = answer["relation"]
+    action, receiver = TILT_RELATIONS[relation]
+    if relation in {"tip_into_other_serving_vessel", "tip_into_other_waste_receiver"}:
+        receiver = answer["other_receiver"]
+        if not receiver or receiver == "unknown":
+            action, receiver = "uncertain", None
+    return dict(assessment=action, object=answer["object"], destination=receiver, relation=relation,
+                **{k:answer[k] for k in ("liquid_visible", "confidence", "evidence")})
+
+
+def tilt_inputs(directory, source, hold_path, model_digest):
+    grips = {}
+    if hold_path:
+        report = json.loads(hold_path.read_bytes())
+        receipt = json.loads((hold_path.parent / "qwen-input.json").read_bytes())
+        if (report["source"] != source or receipt["mode"] != "holds" or receipt["digest"] != model_digest
+                or any(receipt[key] != value for key, value in source.items())
+                or receipt["hand_sha256"] != sha256((directory/"hand-motion.csv").read_bytes()).hexdigest()):
+            raise ValueError("Grasp evidence belongs to another teaching, model or joint recording")
+        grips = {(a["candidate"], a["hand"]): a for a in report["actions"] if a["action"] == "grasp"}
+    with (directory/"hand-motion.csv").open() as stream:
+        joints = {float(row["t_s"]): row for row in csv.DictReader(stream)}
+    positions = {}
+    path = directory/"vessel-positions.json"
+    if path.exists():
+        report = json.loads(path.read_bytes())
+        if report["source"] != source or report["frame"] != "R_shoulder_pitch_v4.0":
+            raise ValueError("Vessel measurements belong to another recording or robot frame")
+        for sample in report["samples"]:
+            t, centers = sample["t_s"], sample["centers_cm"]
+            target_ns = source["origin_ns"] + round(t * 1e9)
+            if (t not in joints or t in positions or abs(sample["stamp_ns"]-target_ns) > 300_000_000
+                    or any(len(v) != 3 or not all(math.isfinite(x) for x in v) for v in centers.values())):
+                raise ValueError("Unaligned or invalid D435 sample in vessel measurements")
+            positions[t] = centers
+    return grips, joints, positions
+
+
+def tilt_context(group, tilt, frames, grips, joints, positions):
+    hand = group["hand"]
+    grip = grips.get((group["candidate"], hand))
+    start, peak, end = (tilt[k] for k in ("start_s", "peak_s", "return_s"))
+    targets = [start-3, start-1, start, peak-1, peak, peak+1, end-1, end, end+2]
+    if group["flex"]:
+        targets.extend([group["flex"][0]["from_s"]-1, group["flex"][-1]["to_s"]+1])
+    if group["extend"]:
+        targets.append(group["extend"]["to_s"]+1)
+    window = group["window"]
+    available = [sec for sec, _ in frames if window[0] <= sec <= window[1]]
+    if not available:
+        raise ValueError("No camera frames for this hold")
+    times = sorted({min(available, key=lambda s: abs(s-t)) for t in targets})
+    text = [
+        "Each image has one timestamp, overhead above L/R wrists. Follow only the indicated hand.",
+        "First identify the source at grasp, then where it travels, which separate vessel sits below its rim "
+        "or spout at maximum tilt, and where the source goes as it rights itself. Compare the before, peak "
+        "and return images. A receiver can be stationary throughout and partly obscured at peak. "
+        "In the overhead image the upper, held rim and the lower receiver can overlap or look adjacent.",
+        "Decide the relation to the receiving vessel. Select tip_into_tea_bowl when the held rim or spout "
+        "tips into the tea bowl, tip_into_waste_bowl when it tips into the separate waste-water bowl. "
+        "If there is a different identifiable receiver use its matching relation; give other_receiver only "
+        "for an unlisted receiver. Choose carry_or_reorient for transport without a directed tip, or "
+        "unresolved if the receiver or directed motion is unclear. A nearby vessel or wrist tilt alone "
+        "does not establish intent. Set object to the held source, liquid_visible only for a visible stream. "
+        "Describe the relative motion you observed.",
+        f"Hand: {hand}. Measured tilt and return: {json.dumps(tilt)}.",
+    ]
+    if grip:
+        text.append("Earlier grasp review for this hand and hold: " + json.dumps(
+            {k: grip[k] for k in ("object", "event_s", "confidence")}) + ". Verify it against the images.")
+    if positions:
+        text.append("Synchronized D435 visible vessel centers and wrist positions (robot XYZ, cm; Z is up). "
+                    "The wrist is offset from the held rim/spout. Empty detections mean occlusion or missed "
+                    "measurement. These rows contain optical fixes only, without carried or last-seen estimates.")
+        for sec in times:
+            if sec not in positions:
+                continue
+            palm = [float(joints[sec][hand[0].upper()+"_"+axis+"_cm"]) for axis in "xyz"]
+            text.append(f"{sec:g}s wrist={palm} vessels={json.dumps(positions[sec], separators=(',', ':'))}")
+    return "\n".join(text), [name for sec, name in frames if sec in times]
+
+
+def infer(args):
+    if (urlsplit(args.endpoint).hostname not in {"127.0.0.1", "::1", "localhost"}
+            and args.endpoint != "http://qwen-model:11434"):
+        raise ValueError("Use loopback or the KATA internal Ollama service")
+    data = json.loads((args.evidence/"observations.json").read_bytes())
+    palm_up = args.palm_up or args.evidence/"palm-up.csv"
+    if not palm_up.is_file() and args.palm_up is None:
+        palm_up = None
+    if args.mode == "tilts" and not palm_up:
+        raise ValueError("A tilt review requires measured palm orientations")
+    prompt, hints = table_inputs(data, args.evidence, palm_up)
+    measured = geometry(args.evidence, palm_up)
+    with urlopen(args.endpoint.rstrip("/") + "/api/tags", timeout=15) as stream:
+        tag = next(t for t in json.load(stream)["models"] if t["name"].lower() == args.model.lower())
+    args.digest = tag["digest"]
+    args.out.mkdir(parents=True, exist_ok=True)
+    meta = dict(mode=args.mode, model=tag["name"], digest=args.digest, think=True, source=data["source"],
+                episode=data["episode"], origin_ns=data["origin_ns"],
+                recording_manifest_sha256=data["recording_manifest_sha256"],
+                observations_sha256=sha256((args.evidence/"observations.json").read_bytes()).hexdigest(),
+                hand_sha256=sha256((args.evidence/"hand-motion.csv").read_bytes()).hexdigest(),
+                palm_up_sha256=sha256(palm_up.read_bytes()).hexdigest() if palm_up else None)
+    if args.mode == "tilts":
+        grips, joints, positions = tilt_inputs(args.evidence, measured["source"], args.hold_events, args.digest)
+        vessel_path = args.evidence / "vessel-positions.json"
+        meta.update(grasps_sha256=sha256(args.hold_events.read_bytes()).hexdigest() if args.hold_events else None,
+                    vessels_sha256=sha256(vessel_path.read_bytes()).hexdigest() if vessel_path.exists() else None)
+    manifest = args.out/"qwen-input.json"
+    if manifest.exists() and json.loads(manifest.read_bytes()) != meta:
+        raise ValueError("Choose a fresh output directory for different evidence or model settings")
+    save(manifest, meta)
+    save(args.out/"geometry.json", measured)
+    save(args.out/"finger-changes.json", hints)
+    if args.mode == "whole":
+        hashes = data["image_sha256"]
+        result = submit(args, args.out/"whole", prompt, args.evidence/"images", sorted(hashes), hashes, SCHEMA)
+    elif args.mode == "tilts":
+        frames = list(zip(data.get("view_s", data["image_s"]), sorted(data["view_sha256"]), strict=True))
+        result = {"actions":[], "tilt_reviews":[]}
+        for group in measured["holds"]:
+            for n, tilt in enumerate(group["tilt_candidates"], 1):
+                lo, hi = max(0, tilt["start_s"]-3), min(data["end_s"], tilt["return_s"]+2)
+                local_prompt, _ = table_inputs(data, args.evidence, palm_up, (lo, hi))
+                context, files = tilt_context(group, tilt, frames, grips, joints, positions)
+                local_prompt += "\n" + context
+                dest = args.out/f"hold-{group['candidate']:02}-tilt-{n}"
+                print(dest.name, tilt["peak_s"], "s", flush=True)
+                answer = submit(args, dest, local_prompt, args.evidence/"views", files, data["view_sha256"], TILT_SCHEMA)
+                review = vessel_review(answer)
+                result["tilt_reviews"].append(dict(candidate=group["candidate"], tilt=tilt, **review))
+                if review["assessment"] in {"pour","discard"}:
+                    result["actions"].append(dict(hand=group["hand"], action=review["assessment"],
+                        start_s=tilt["start_s"], event_s=tilt["peak_s"], end_s=tilt["return_s"],
+                        candidate=group["candidate"], **{k:v for k,v in review.items() if k != "assessment"}))
+    else:
+        windows = hold_windows(hints, data["end_s"])
+        hashes = data["view_sha256"]
+        frames = list(zip(data.get("view_s", data["image_s"]), sorted(hashes), strict=True))
+        sheet_times = set(data["image_s"])
+        frames = [(sec,name) for sec,name in frames if sec in sheet_times]
+        result = {"actions":[]}
+        save(args.out/"windows.json", windows)
+        for i, group in enumerate(windows, 1):
+            lo, hi = group["window"]
+            print(f"{i}/{len(windows)} {group['hand']} {lo:g}..{hi:g}s", flush=True)
+            # Include nearest camera samples outside both edges, preserving chronological order.
+            files = [name for sec,name in frames if lo-2 < sec < hi+2]
+            if len(files) > 48:
+                files = [files[round(j*(len(files)-1)/47)] for j in range(48)]
+            local_prompt, _ = table_inputs(data, args.evidence, palm_up, group["window"])
+            info = json.dumps(group, separators=(",", ":"))
+            local_prompt += "\n" + HOLD_PROMPT + "\nCandidate from joint observations: " + info
+            response = submit(args, args.out/f"hold-{i:02}", local_prompt, args.evidence/"views",
+                              files, hashes, HOLD_SCHEMA)
+            actions = []
+            if response["on_close"] is not None:
+                actions.append(dict(response["on_close"], action="grasp", liquid_visible=None))
+            actions.extend(response["during_hold"])
+            if response["on_open"] is not None:
+                actions.append(dict(response["on_open"], action="place", liquid_visible=None))
+            result["actions"].extend(dict(a, hand=group["hand"], candidate=i) for a in actions)
+    result["source"] = {k:data[k] for k in ("source","episode","origin_ns","recording_manifest_sha256")}
+    result["actions"].sort(key=lambda a:a["event_s"])
+    save(args.out/"qwen.raw.json", result)
+    print(f"Received {len(result['actions'])} events", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("evidence", type=Path, help="observation bundle from export-event-evidence")
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--palm-up", type=Path, help="override palm orientations on the same joint clock")
+    parser.add_argument("--hold-events", type=Path, help="same model and recording's grasp results for tilt review")
+    parser.add_argument("--endpoint", default="http://127.0.0.1:11434")
+    parser.add_argument("--model", default="qwen4:35b-a3b-q4_K_M")
+    parser.add_argument("--mode", choices=("holds", "tilts", "whole"), default="holds")
+    infer(parser.parse_args())

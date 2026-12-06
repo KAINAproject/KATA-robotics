@@ -21,8 +21,12 @@ case "$command" in
     echo "KATA $command · http://$KATA_WEB_IP:$KATA_WEB_PORT/"
     echo "Foxglove WebSocket · ws://$KATA_WEB_IP:$KATA_FOXGLOVE_PORT"
     ;;
+  live-home|live-start|live-stop|live-status)
+    # Both requests go to the same Executor, even if the Compose project is switching modes.
+    exec "${base[@]}" exec -T executor python - "${command#live-}" "${TASK:-sadocomplete}" < kata/live_control.py
+    ;;
   down) exec "${live[@]}" down ;;
   logs) exec "${live[@]}" logs "$@" ;;
   status) exec "${live[@]}" ps -a ;;
-  *) echo 'Usage: scripts/kata {build|dry-run|live|down|logs|status}' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/kata {build|dry-run|live|live-home|live-start|live-stop|live-status|down|logs|status}' >&2; exit 2 ;;
 esac

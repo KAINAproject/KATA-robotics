@@ -64,8 +64,11 @@ class RunView:
                 if self.first_call is None:
                     self.first_call = ns
                 if event["event"] == "call":
+                    label = self.labels.get(event["skill"],event["skill"])
+                    if event.get("task_name"):
+                        label = event["task_name"] + " · " + label
                     self.calls[ident] = dict(id=ident, parent=event["parent"], step=event["step"],
-                                             skill=event["skill"], name=self.labels.get(event["skill"],event["skill"]),
+                                             skill=event["skill"], name=label, task_name=event.get("task_name"),
                                              module=event["service"], at=round((ns-self.first_call)*1e-9,3),
                                              state="running", outputs=[])
                 elif ident in self.calls:
@@ -87,6 +90,7 @@ class RunView:
         return dict(run_id=self.run_id, frame=self.ref["ee_frame"], step=run.get("step"), reference_frame=self.reference_frame,
                     measured=latest["measured"] if latest else self.ref["commands_rad"][0], table=table,
                     joint_source="feedback" if latest else "reference", table_source=origin,
+                    measured_monotonic_ns=latest.get("monotonic_ns") if latest else None,
                     targets=self.ee(latest["command"]) if latest else [], trail=[], plan=plan, prediction=prediction)
 
     def remaining_section(self, directory):

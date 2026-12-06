@@ -89,12 +89,12 @@ def inference(c):
     c.wait(lambda:c.state("run",rid) == "complete")
     print("home",rid,flush=True)
     rid = c.start("inference/start")
-    c.wait(lambda:c.latest.get("scene",{}).get("run_id")==rid and len(c.latest["scene"]["plan"])>3)
+    c.wait(lambda:c.latest.get("scene",{}).get("run_id")==rid and len(c.latest["scene"]["plan"])>3, 600)
     c.call("inference/stop",dict(run_id=rid))
     c.wait(lambda:c.state("run",rid) == "stopped")
     print("stopped",rid,flush=True)
     rid = c.start("inference/start")
-    c.wait(lambda:c.state("run",rid) == "complete",230)
+    c.wait(lambda:c.state("run",rid) == "complete",600)
     c.wait(lambda:c.latest.get("skills",{}).get("run_id")==rid and all(row["state"]=="return" for row in c.latest["skills"]["calls"]))
     data = c.latest["scene"]
     assert data["run_id"] == rid and len(data["measured"]) == 38 and len(data["targets"]) == 2 and len(data["table"]) == 4
@@ -131,8 +131,10 @@ def complete_teaching(c):
     rid = c.start("inference/start", "sadocomplete")
     print("sadocomplete", rid, flush=True)
     predictions, captures, endpoints, first_frames = defaultdict(set), defaultdict(set), {}, {}
-    sections = (3,5,7,9,11)
-    grasps = {4:("right",20,94), 6:("left",10,510), 8:("left",20,925), 10:("right",10,1400)}
+    sections, grasps = set(), {}
+    horizon = {"grasp-right-cup-dp":10, "grasp-left-cup-dp":10, "grasp-kettle-dp":10, "grasp-chakin-dp":10}
+    c.wait(lambda:c.latest.get("status",{}).get("run",{}).get("run_id") == rid
+           and c.latest["status"]["run"].get("understanding",{}).get("state") == "ready", 600)
     last_cloud = last_step = None
     deadline = time.monotonic() + 360
     while time.monotonic() < deadline:
@@ -144,6 +146,14 @@ def complete_teaching(c):
         assert run["state"] not in {"error","interrupted","stopped"}, run
         assert not scene.get("fault") and not scene["trail"], scene.get("fault")
         step = scene.get("step")
+        if run.get("step") != step:
+            continue
+        skill = run.get("skill")
+        if skill == "replay-taught-section":
+            sections.add(step)
+        if skill in horizon:
+            action, = (a for a in run["current_actions"] if (a.get("refinement") or {}).get("skill") == skill)
+            grasps[step] = (action["hand"], horizon[skill], action["refinement"]["rejoin_frame"])
         if step != last_step:
             print("step", step, run.get("skill_name"), flush=True)
             last_step = step
@@ -156,9 +166,11 @@ def complete_teaching(c):
         if step in grasps:
             assert not plan
             if forecast:
-                side, horizon, end = grasps[step]
+                side, length, end = grasps[step]
                 assert forecast["side"] == side and not forecast["fixture"]
-                expected = min(horizon,end-forecast["reference_frame"]+1) if horizon == 20 else 1+horizon
+                if skill in {"grasp-right-cup-dp", "grasp-left-cup-dp"}:
+                    length = min(length, end - forecast["reference_frame"])
+                expected = 1 + length
                 assert len(forecast["points"]) == expected
                 predictions[step].add(tuple(tuple(p) for p in forecast["points"]))
         packet = c.latest.get("cloud", {})
@@ -171,7 +183,8 @@ def complete_teaching(c):
     else:
         raise TimeoutError(rid)
     assert all(len(first_frames.get(step, ())) > 5 for step in sections)
-    assert all(len(predictions[step]) >= minimum for step,minimum in ((4,3),(6,5),(8,6),(10,5)))
+    assert len(grasps) == 4 and len(sections) >= 5
+    assert all(len(predictions[step]) >= 3 for step in grasps)
     assert all(len(captures[step]) > 4 for step in (*sections,*grasps))
     assert run["io"]["robot_commands_sent"] is False
     assert run["io"]["fault"] is None

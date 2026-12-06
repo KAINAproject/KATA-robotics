@@ -1,0 +1,681 @@
+{
+  "schema": "kata-teaching-events-v1",
+  "reference": {
+    "session": "sadoCompletev0.1",
+    "episode": 6,
+    "origin_ns": 1796282113730025947,
+    "fps": 10,
+    "frames": 2673,
+    "asset": "trajectory.npz",
+    "sha256": "efc20b19b18e8dd18fad1c73a741e6685eba2cceeed6a13a4e6e61d611302d28",
+    "frame_range": "[start_frame, stop_frame)"
+  },
+  "actions": [
+    {
+      "object": "bowl",
+      "destination": null,
+      "start_s": 10,
+      "event_s": 11.0,
+      "end_s": 15.0,
+      "confidence": "high",
+      "evidence": "Right fingers flex 10-15s; overhead shows right-side brown bowl gripped then lifted off table by 14s.",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 1,
+      "visual_event_s": 12,
+      "visual_window_s": [
+        10,
+        14
+      ],
+      "finger_event_id": "R1",
+      "finger_change_s": [
+        10.0,
+        15.0
+      ],
+      "event_frame": 110,
+      "reference": {
+        "start_frame": 0,
+        "stop_frame": 150
+      },
+      "id": 1,
+      "terminal_refinement": {
+        "skill": "grasp-right-cup-dp",
+        "phase": "approach_before_closure",
+        "entry_frame": 61,
+        "rejoin_frame": 110
+      }
+    },
+    {
+      "object": "bowl",
+      "destination": "center_table",
+      "start_s": 29,
+      "event_s": 32.0,
+      "end_s": 33,
+      "confidence": "high",
+      "evidence": "Right fingers extend 29-33s; bowl ends at center table in 34-38s overheads.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 1,
+      "visual_event_s": 32,
+      "visual_window_s": [
+        29,
+        33
+      ],
+      "finger_event_id": "R2",
+      "finger_change_s": [
+        29.0,
+        33.0
+      ],
+      "event_frame": 320,
+      "reference": {
+        "start_frame": 150,
+        "stop_frame": 330
+      },
+      "id": 2,
+      "terminal_refinement": null
+    },
+    {
+      "object": "kettle",
+      "destination": null,
+      "start_s": 51.0,
+      "event_s": 52.0,
+      "end_s": 53.0,
+      "confidence": "medium",
+      "evidence": "Left finger flexion jumps 1->79 deg at 52-53s; kettle leaves its top-left rest and moves with the left hand.",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "left",
+      "candidate": 2,
+      "visual_event_s": 53.0,
+      "visual_window_s": [
+        51.0,
+        53.0
+      ],
+      "finger_event_id": "L1",
+      "finger_change_s": [
+        51.0,
+        53.0
+      ],
+      "event_frame": 520,
+      "reference": {
+        "start_frame": 330,
+        "stop_frame": 530
+      },
+      "id": 3,
+      "terminal_refinement": {
+        "skill": "grasp-kettle-dp",
+        "phase": "approach_before_closure",
+        "entry_frame": 419,
+        "rejoin_frame": 520
+      }
+    },
+    {
+      "hand": "left",
+      "action": "pour",
+      "start_s": 58.0,
+      "event_s": 61.0,
+      "end_s": 63.0,
+      "candidate": 2,
+      "object": "kettle",
+      "destination": "bowl",
+      "relation": "tip_into_tea_bowl",
+      "liquid_visible": false,
+      "confidence": "medium",
+      "evidence": "Left hand holds kettle from ~54 s (fingers fixed at 80° flexion, pre-shaped grip); kettle leaves rear-left spot between 55 s and 57 s, is carried over the central tea bowl by 58 s, spout rim lowered toward the bowl with measured tilt swing peaking at 61 s (22.8°) and restored by 63 s; no stream visible, pour intent inferred from tilt over the bowl; kettle is righted and set back down (rear-left/previous spot by 79 s). Right hand fingers remain 0° and palm stationary at [28..31,-31,-23] throughout: no grasp, carry, or release observed.",
+      "visual_event_s": 61.0,
+      "visual_window_s": [
+        58.0,
+        63.0
+      ],
+      "geometry_tilt": {
+        "start_s": 58.0,
+        "peak_s": 61.0,
+        "return_s": 63.0,
+        "swing_deg": 22.8,
+        "residual_deg": 6.7
+      },
+      "event_frame": 610,
+      "reference": {
+        "start_frame": 530,
+        "stop_frame": 630
+      },
+      "id": 4,
+      "terminal_refinement": null
+    },
+    {
+      "object": "kettle",
+      "destination": "previous_spot",
+      "start_s": 76.0,
+      "event_s": 77.0,
+      "end_s": 78.0,
+      "confidence": "medium",
+      "evidence": "Left finger flexion drops 79->1 deg at 77-78s; kettle left standing at its original top-left position.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "left",
+      "candidate": 2,
+      "visual_event_s": 78.0,
+      "visual_window_s": [
+        76.0,
+        78.0
+      ],
+      "finger_event_id": "L2",
+      "finger_change_s": [
+        76.0,
+        78.0
+      ],
+      "event_frame": 770,
+      "reference": {
+        "start_frame": 630,
+        "stop_frame": 780
+      },
+      "id": 5,
+      "terminal_refinement": null
+    },
+    {
+      "object": "bowl",
+      "destination": null,
+      "start_s": 94.0,
+      "event_s": 95.0,
+      "end_s": 99.0,
+      "confidence": "medium",
+      "evidence": "Left fingers flex 1->70 deg (94-97s) as hand closes on the brown tea bowl at center, then lifts it off the table (100-104s).",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "left",
+      "candidate": 3,
+      "visual_event_s": 97.0,
+      "visual_window_s": [
+        94.0,
+        99.0
+      ],
+      "finger_event_id": "L3",
+      "finger_change_s": [
+        94.0,
+        97.0
+      ],
+      "event_frame": 950,
+      "reference": {
+        "start_frame": 780,
+        "stop_frame": 990
+      },
+      "id": 6,
+      "terminal_refinement": {
+        "skill": "grasp-left-cup-dp",
+        "phase": "approach_before_closure",
+        "entry_frame": 871,
+        "rejoin_frame": 950
+      }
+    },
+    {
+      "hand": "left",
+      "action": "discard",
+      "start_s": 109.0,
+      "event_s": 111.0,
+      "end_s": 116.0,
+      "candidate": 3,
+      "object": "bowl",
+      "destination": "waste_bowl",
+      "relation": "tip_into_waste_bowl",
+      "liquid_visible": false,
+      "confidence": "medium",
+      "evidence": "Left hand closes on the brown tea bowl at center (~97s), lifts it (106s), tips its rim toward the black waste bowl at left (peak 111s, swing ~38°), rights it (116s) and sets it on the center table (132s); no stream visible.",
+      "visual_event_s": 111.0,
+      "visual_window_s": [
+        109.0,
+        116.0
+      ],
+      "geometry_tilt": {
+        "start_s": 109.0,
+        "peak_s": 111.0,
+        "return_s": 116.0,
+        "swing_deg": 38.0,
+        "residual_deg": 1.4
+      },
+      "event_frame": 1110,
+      "reference": {
+        "start_frame": 990,
+        "stop_frame": 1160
+      },
+      "id": 7,
+      "terminal_refinement": null
+    },
+    {
+      "object": "bowl",
+      "destination": "center_table",
+      "start_s": 123.0,
+      "event_s": 127.0,
+      "end_s": 133.0,
+      "confidence": "medium",
+      "evidence": "Left hand returns bowl to center, fingers extend 65->1 deg (123-131s); bowl rests at center table by 130-136s.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "left",
+      "candidate": 3,
+      "visual_event_s": 131.0,
+      "visual_window_s": [
+        123.0,
+        133.0
+      ],
+      "finger_event_id": "L4",
+      "finger_change_s": [
+        123.0,
+        131.0
+      ],
+      "event_frame": 1270,
+      "reference": {
+        "start_frame": 1160,
+        "stop_frame": 1330
+      },
+      "id": 8,
+      "terminal_refinement": null
+    },
+    {
+      "object": "cloth",
+      "destination": null,
+      "start_s": 140.0,
+      "event_s": 142.0,
+      "end_s": 146.0,
+      "confidence": "high",
+      "evidence": "R wrist 140-146 shows fingers closing on the white folded cloth; overhead 144-146 the cloth is lifted off the table with the right hand.",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 4,
+      "visual_event_s": 143.0,
+      "visual_window_s": [
+        140.0,
+        146.0
+      ],
+      "finger_event_id": "R4",
+      "finger_change_s": [
+        140.0,
+        143.0
+      ],
+      "event_frame": 1420,
+      "reference": {
+        "start_frame": 1330,
+        "stop_frame": 1460
+      },
+      "id": 9,
+      "terminal_refinement": {
+        "skill": "grasp-chakin-dp",
+        "phase": "approach_before_closure",
+        "entry_frame": 1369,
+        "rejoin_frame": 1420
+      }
+    },
+    {
+      "object": "cloth",
+      "destination": "bowl",
+      "start_s": 152.0,
+      "event_s": 158.0,
+      "end_s": 160.0,
+      "confidence": "high",
+      "evidence": "R wrist 152-158 carries the cloth over the brown bowl; finger extension 155-160 releases it; overhead 158-160 the cloth rests inside the bowl.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 4,
+      "visual_event_s": 158.0,
+      "visual_window_s": [
+        152.0,
+        160.0
+      ],
+      "finger_event_id": "R5",
+      "finger_change_s": [
+        155.0,
+        160.0
+      ],
+      "event_frame": 1580,
+      "reference": {
+        "start_frame": 1460,
+        "stop_frame": 1600
+      },
+      "id": 10,
+      "terminal_refinement": null
+    },
+    {
+      "object": "whisk",
+      "destination": null,
+      "start_s": 176,
+      "event_s": 178.0,
+      "end_s": 184,
+      "confidence": "medium",
+      "evidence": "R fingers flex 35->57 deg as hand closes on whisk handle; human hand steadies bristles 180-188 s while robot secures handle.",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 5,
+      "visual_event_s": 182,
+      "visual_window_s": [
+        176,
+        184
+      ],
+      "finger_event_id": "R7",
+      "finger_change_s": [
+        176.0,
+        182.0
+      ],
+      "event_frame": 1780,
+      "reference": {
+        "start_frame": 1600,
+        "stop_frame": 1840
+      },
+      "id": 11,
+      "terminal_refinement": null
+    },
+    {
+      "object": "whisk",
+      "destination": "bowl",
+      "start_s": 194,
+      "event_s": 211.0,
+      "end_s": 212,
+      "confidence": "medium",
+      "evidence": "R hand carries whisk over tea bowl 196-204 s, human assists 206-208 s, then R fingers extend 57->2 deg leaving whisk lying in bowl at 210 s.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 5,
+      "visual_event_s": 210,
+      "visual_window_s": [
+        194,
+        212
+      ],
+      "finger_event_id": "R8",
+      "finger_change_s": [
+        208.0,
+        212.0
+      ],
+      "event_frame": 2110,
+      "reference": {
+        "start_frame": 1840,
+        "stop_frame": 2120
+      },
+      "id": 12,
+      "terminal_refinement": null
+    },
+    {
+      "object": "caddy",
+      "destination": null,
+      "start_s": 224.0,
+      "event_s": 228.0,
+      "end_s": 228.0,
+      "confidence": "medium",
+      "evidence": "R fingers flex 1->37 deg (224-228) while R wrist view brings the decorated caddy close; overhead shows R hand closed over the caddy.",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 6,
+      "visual_event_s": 228.0,
+      "visual_window_s": [
+        224.0,
+        228.0
+      ],
+      "finger_event_id": "R9",
+      "finger_change_s": [
+        224.0,
+        228.0
+      ],
+      "event_frame": 2280,
+      "reference": {
+        "start_frame": 2120,
+        "stop_frame": 2281
+      },
+      "id": 13,
+      "terminal_refinement": null
+    },
+    {
+      "object": "caddy",
+      "destination": "previous_spot",
+      "start_s": 240.0,
+      "event_s": 241.0,
+      "end_s": 242.0,
+      "confidence": "medium",
+      "evidence": "R fingers extend 37->0 deg (240-242); caddy remains on the center table as the hand retracts at 242-246.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "right",
+      "candidate": 6,
+      "visual_event_s": 241.0,
+      "visual_window_s": [
+        240.0,
+        242.0
+      ],
+      "finger_event_id": "R10",
+      "finger_change_s": [
+        240.0,
+        242.0
+      ],
+      "event_frame": 2410,
+      "reference": {
+        "start_frame": 2281,
+        "stop_frame": 2420
+      },
+      "id": 14,
+      "terminal_refinement": null
+    },
+    {
+      "object": "waste_bowl",
+      "destination": null,
+      "start_s": 256.0,
+      "event_s": 257.0,
+      "end_s": 258.0,
+      "confidence": "low",
+      "evidence": "L fingers flex 1->15 deg at the waste_bowl rim; only a light closure, bowl not lifted.",
+      "action": "grasp",
+      "liquid_visible": null,
+      "hand": "left",
+      "candidate": 7,
+      "visual_event_s": 258.0,
+      "visual_window_s": [
+        256.0,
+        258.0
+      ],
+      "finger_event_id": "L5",
+      "finger_change_s": [
+        256.0,
+        258.0
+      ],
+      "event_frame": 2570,
+      "reference": {
+        "start_frame": 2420,
+        "stop_frame": 2580
+      },
+      "id": 15,
+      "terminal_refinement": null
+    },
+    {
+      "object": "waste_bowl",
+      "destination": "left_table",
+      "start_s": 261.0,
+      "event_s": 262.0,
+      "end_s": 263.0,
+      "confidence": "low",
+      "evidence": "L fingers extend 15->1 deg as hand retracts toward kettle; bowl left nudged to lower-left of table.",
+      "action": "place",
+      "liquid_visible": null,
+      "hand": "left",
+      "candidate": 7,
+      "visual_event_s": 263.0,
+      "visual_window_s": [
+        261.0,
+        263.0
+      ],
+      "finger_event_id": "L6",
+      "finger_change_s": [
+        261.0,
+        263.0
+      ],
+      "event_frame": 2620,
+      "reference": {
+        "start_frame": 2580,
+        "stop_frame": 2630
+      },
+      "id": 16,
+      "terminal_refinement": null
+    }
+  ],
+  "other_events": [],
+  "reference_sections": [
+    {
+      "start_frame": 0,
+      "stop_frame": 150,
+      "action_ids": [
+        1
+      ]
+    },
+    {
+      "start_frame": 150,
+      "stop_frame": 330,
+      "action_ids": [
+        2
+      ]
+    },
+    {
+      "start_frame": 330,
+      "stop_frame": 530,
+      "action_ids": [
+        3
+      ]
+    },
+    {
+      "start_frame": 530,
+      "stop_frame": 630,
+      "action_ids": [
+        4
+      ]
+    },
+    {
+      "start_frame": 630,
+      "stop_frame": 780,
+      "action_ids": [
+        5
+      ]
+    },
+    {
+      "start_frame": 780,
+      "stop_frame": 990,
+      "action_ids": [
+        6
+      ]
+    },
+    {
+      "start_frame": 990,
+      "stop_frame": 1160,
+      "action_ids": [
+        7
+      ]
+    },
+    {
+      "start_frame": 1160,
+      "stop_frame": 1330,
+      "action_ids": [
+        8
+      ]
+    },
+    {
+      "start_frame": 1330,
+      "stop_frame": 1460,
+      "action_ids": [
+        9
+      ]
+    },
+    {
+      "start_frame": 1460,
+      "stop_frame": 1600,
+      "action_ids": [
+        10
+      ]
+    },
+    {
+      "start_frame": 1600,
+      "stop_frame": 1840,
+      "action_ids": [
+        11
+      ]
+    },
+    {
+      "start_frame": 1840,
+      "stop_frame": 2120,
+      "action_ids": [
+        12
+      ]
+    },
+    {
+      "start_frame": 2120,
+      "stop_frame": 2281,
+      "action_ids": [
+        13
+      ]
+    },
+    {
+      "start_frame": 2281,
+      "stop_frame": 2420,
+      "action_ids": [
+        14
+      ]
+    },
+    {
+      "start_frame": 2420,
+      "stop_frame": 2580,
+      "action_ids": [
+        15
+      ]
+    },
+    {
+      "start_frame": 2580,
+      "stop_frame": 2630,
+      "action_ids": [
+        16
+      ]
+    },
+    {
+      "start_frame": 2630,
+      "stop_frame": 2673,
+      "action_ids": []
+    }
+  ],
+  "unmatched_visual_events": [],
+  "unassigned_finger_changes": [
+    {
+      "change": "flex",
+      "from_s": 133.0,
+      "to_s": 135.0,
+      "from_deg": 0.0,
+      "to_deg": 35.0,
+      "id": "R3",
+      "event_s": 135.0
+    },
+    {
+      "change": "flex",
+      "from_s": 164.0,
+      "to_s": 165.0,
+      "from_deg": 18.0,
+      "to_deg": 34.0,
+      "id": "R6",
+      "event_s": 165.0
+    }
+  ],
+  "tilt_review_sha256": "e3e98d7466ef1e1c11016932ea5185dc2882f3ebc1b5dfd83890afd5b7279f14",
+  "superseded_liquid_annotations": [
+    {
+      "object": "kettle",
+      "destination": "bowl",
+      "start_s": 58.0,
+      "event_s": 62.0,
+      "end_s": 66.0,
+      "confidence": "low",
+      "evidence": "Held kettle carried to center and spout tilted down over the dark bowl 58-64s, then upright again by 66s; no visible stream, pour intent inferred from tilt/position.",
+      "action": "pour",
+      "liquid_visible": false,
+      "hand": "left",
+      "candidate": 2
+    }
+  ],
+  "annotator": "qwen4:35b-a3b-q4_K_M",
+  "annotation_sha256": "90aa75e2e2f07fb99829eba4f3f835cf6d77407c608dc2ce678dde984bab2c81",
+  "recording_manifest_sha256": "57a0f846ed1e911c86158e3f5af888c4e24deba05c0797f2ad5032c555f4d415"
+}

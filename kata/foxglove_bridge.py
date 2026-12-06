@@ -3,7 +3,7 @@ import json
 import logging
 from pathlib import Path
 import signal
-from threading import Event
+from threading import Event, Thread
 import time
 
 import foxglove
@@ -12,7 +12,9 @@ from policies.reference_replay.pinocchio_ik import TablePinocchioIK
 from .http_client import request_json
 from .foxglove_observations import OperatorObservations
 from .foxglove_clouds import OperatorClouds
+from .foxglove_images import OperatorImages
 from .foxglove_scene import RunView
+from .foxglove_tools import OperatorTools
 
 RUNS = Path("/runs")
 API = "http://executor:8080/api/"
@@ -50,13 +52,19 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     skills = read(Path("/kata/library/skills.json"))
     view = RunView(read(Path("/reference/reference.json")), TablePinocchioIK(np.eye(4)), skills)
+    tools = OperatorTools(view.ref, view.solver)
     observations = OperatorObservations(RUNS, Path("/reference/operator-scenes"))
     clouds = OperatorClouds(read(Path("/reference/d435_mount.json")), view.ref["ee_frame"])
+    cameras = read(Path("/kata/library/profiles/sadocupyakan-v2.json"))["cameras"]
+    images = OperatorImages(cameras, Path("/reference/operator-scenes"))
     channels = {name:foxglove.Channel("/kata/operator/"+name, schema={
                     "title":"kata.Operator"+name.title(), "type":"object", "additionalProperties":True})
-                for name in ("status","scene","skills","perception","cloud")}
+                for name in ("status","scene","skills","perception","cloud","objects")}
     server = foxglove.start_server(name="KATA", host="0.0.0.0", port=8765, capabilities=[foxglove.Capability.Services],
-                                   supported_encodings=["json"], services=[service(k,v) for k,v in ACTIONS.items()])
+                                   supported_encodings=["json"], services=[service(k,v) for k,v in ACTIONS.items()],
+                                   server_listener=images)
+    camera_worker = Thread(target=images.run, args=(stop,), name="camera-images")
+    camera_worker.start()
     last_error = None
     scene_error = None
     try:
@@ -78,6 +86,7 @@ def main():
                     if str(exc) != scene_error:
                         logging.exception("Run visualization")
                     scene_error = str(exc)
+                images.update(status["mode"], run, view.reference_frame)
                 channels["scene"].log(scene)
                 calls = list(view.calls.values())
                 if run["state"] in {"stopped", "interrupted", "error"}:
@@ -85,6 +94,7 @@ def main():
                 channels["skills"].log(dict(run_id=view.run_id, calls=calls))
                 observations.poll(channels["perception"], run, status["mode"])
                 clouds.poll(channels["cloud"], run, status["mode"], view.reference_frame, scene.get("table"))
+                tools.poll(channels["objects"], run, status["mode"], scene, observations.packet)
                 ready.touch()
                 last_error = None
             except Exception as exc:
@@ -94,6 +104,8 @@ def main():
                     last_error = str(exc)
             stop.wait(max(0., tick + .1 - time.monotonic()))
     finally:
+        stop.set()
+        camera_worker.join()
         server.stop()
         ready.unlink(missing_ok=True)
 

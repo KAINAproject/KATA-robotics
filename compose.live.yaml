@@ -52,6 +52,8 @@ services:
   wrist-right:
     <<: *wrist-camera
     command: ["right"]
+  task-understanding:
+    environment: {KATA_MODE: live}
   executor:
     environment: {KATA_MODE: live}
   wrist-dp:

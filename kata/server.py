@@ -8,6 +8,7 @@ import signal
 from threading import Thread
 
 from .dispatch import SkillDispatcher
+from .http_client import request_json
 from .modules import error_detail
 from .teaching import TeachingSessions
 from .tasks import Conflict, TaskRunner
@@ -82,6 +83,12 @@ def handler(runner, teaching=None):
     return Handler
 
 
+def request_plan(task, steps, directory, mode, stop):
+    return request_json("POST", "http://task-understanding:8080/action",
+                        dict(operation="plan", task=task, recipe=steps, run_id=directory.name, mode=mode),
+                        timeout=None, stop=stop)
+
+
 def main():
     runs = Path(os.environ.get("KATA_RUNS", "/runs"))
     runs.mkdir(exist_ok=True, parents=True)
@@ -91,7 +98,7 @@ def main():
         dispatcher = SkillDispatcher(library)
         identity = dispatcher.invoke("describe-wrist", {"args":{}})
         print(json.dumps({"recorded_checks": dispatcher.check_wrist(identity["bundle"])}), flush=True)
-        runner = TaskRunner(library, runs, os.environ["KATA_MODE"], dispatcher)
+        runner = TaskRunner(library, runs, os.environ["KATA_MODE"], dispatcher, planner=request_plan)
         teaching = TeachingSessions(runner)
         with ThreadingHTTPServer(("0.0.0.0", 8080), handler(runner, teaching)) as server:
             def shutdown(*args):

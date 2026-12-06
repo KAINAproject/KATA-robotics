@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Rebuild and evaluate the two ten-waypoint policies on a Jetson with the original Cup Pick recordings.
+set -euo pipefail
+kata=$(cd "$(dirname "$0")/.." && pwd)
+platform=${KAINA_PLATFORM:-"$kata/../kaina-policy-platform"}
+platform=$(realpath "$platform")
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 OUTPUT_DIRECTORY {prepare|train|evaluate}" >&2
+  exit 2
+fi
+work=$1
+stage=$2
+image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+mkdir -p "$work"
+work=$(realpath "$work")
+case "$stage" in
+  prepare) actions=(prepare) ;;
+  train|evaluate) actions=(right left) ;;
+  *) echo "Usage: $0 OUTPUT_DIRECTORY {prepare|train|evaluate}" >&2; exit 2 ;;
+esac
+for side in "${actions[@]}"; do
+  case "$stage" in
+    prepare) args=(/source/training/cup_path.py) ;;
+    train) args=(/source/training/train_cup_path.py "/work/$side/config.json") ;;
+    evaluate) args=(/source/training/evaluate_cup_path.py "$side") ;;
+  esac
+  docker run --rm --network none --runtime nvidia --user "$(id -u):$(id -g)" \
+    -e SOURCE_GIT="$(git -C "$kata" rev-parse HEAD)" -e SOURCE_DIRTY="$(git -C "$kata" status --short)" \
+    -e IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$image")" \
+    -e PYTHONPATH=/source:/kata:/project:/app:/app/tools:/opt/kata-pin/lib/python3.12/site-packages:/reference/visual_servo_dp:/reference/visual_servo_dp/runtime_packages \
+    -v "$kata:/source:ro" -v "$kata/assets/reference:/reference:ro" -v "$kata/assets/sadocomplete:/sadocomplete:ro" \
+    -v "$kata/assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro" \
+    -v "$kata/assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro" \
+    -v "$kata/vendor/policies/wrist_dp/yakancatch_left_path.py:/project/policies/wrist_dp/yakancatch_left_path.py:ro" \
+    -v "$platform/training/wrist_dp/train_yakancatch_left_path.py:/project/training/wrist_dp/train_yakancatch_left_path.py:ro" \
+    -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro" \
+    -v "$platform/policies/common/training_contract.py:/project/policies/common/training_contract.py:ro" \
+    -v "$platform/outputs/wrist_dp/cup_pick_ee15cm_20261202:/original-policy:ro" \
+    -v "$platform/data/wrist_dp/cup_pick_ee15cm_20261202:/dataset:ro" -v "$platform/data/recordings:/recordings:ro" \
+    -v "$work:/work" --entrypoint python "$image" -u "${args[@]}"
+done

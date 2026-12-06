@@ -152,3 +152,20 @@ button:disabled {
 button:active:enabled {
   filter: brightness(.88);
 }
+
+.downloads {
+  margin-top: 24px;
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.downloads h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.downloads a {
+  color: #185b49;
+  text-underline-offset: .2em;
+}

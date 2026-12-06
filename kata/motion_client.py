@@ -42,6 +42,24 @@ class RemoteMotion:
         result[..., FINGER_JOINTS] = self.fingers
         return result
 
+    def begin_waypoint(self, label, start, goal, period):
+        self.check()
+        key = str(uuid4())
+        self.job.ask("begin-motion", segment_id=key, label=label, times=[0., period],
+                     commands=[start.tolist(), goal.tolist()])
+        return key
+
+    def waypoint_receipt(self, key, *, cut=False):
+        route = "cut-motion" if cut else "read-motion"
+        while True:
+            self.check()
+            receipt = self.job.ask(route, segment_id=key, wait=.025)
+            if receipt["done"]:
+                return receipt
+            if cut:
+                # Robot I/O claims a newly submitted waypoint on its next 50 Hz tick.
+                self.stop.wait(.005)
+
     def segment(self, label, commands, times, *, settle=0., until=None, first_frame=None):
         self.check()
         commands = self.apply_fingers(np.asarray(commands))

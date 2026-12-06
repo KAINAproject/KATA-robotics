@@ -13,7 +13,8 @@ from .umi_ee_dp import pose_features
 
 PROFILE = 'yakancatch_left_path_20x6_v1'
 HORIZONS = {PROFILE: 20, 'yakancatch_left_path_5x6_v1': 5, 'yakancatch_left_path_10x6_v1': 10,
-            'chakincatch_right_path_10x6_v1': 10}
+            'chakincatch_right_path_10x6_v1': 10, 'cup_pick_right_path_10x6_v1': 10,
+            'cup_pick_left_path_10x6_v1': 10}
 
 
 def palm_state(palms):
@@ -62,6 +63,7 @@ class LeftPathDP(nn.Module):
         from diffusion_policy.model.diffusion.conditional_unet1d import ConditionalUnet1D
         self.horizon=config['horizon']
         self.grasp_side=config.get('grasp_side','left')
+        self.velocity_decay = config.get('velocity_decay', 0.)
         if HORIZONS.get(config['profile']) != self.horizon:
             raise ValueError('Unexpected left-path profile or horizon')
         stride = 2 ** (len(config['unet_dims']) - 1)
@@ -74,8 +76,28 @@ class LeftPathDP(nn.Module):
         n=config['diffusion_steps']
         self.register_buffer('alpha',torch.cos((torch.arange(n)/(n-1)+.008)/1.008*torch.pi/2).square().clamp(.0001,.9999))
         for name,dim in [('image',512),('state',9),('action',6)]:
-            self.register_buffer(name+'_mean',torch.zeros(dim))
-            self.register_buffer(name+'_scale',torch.ones(dim))
+            shape = (self.horizon, dim) if name == 'action' and self.velocity_decay else (dim,)
+            self.register_buffer(name+'_mean',torch.zeros(shape))
+            self.register_buffer(name+'_scale',torch.ones(shape))
+        if self.velocity_decay:
+            times = self.velocity_decay ** torch.arange(1, self.horizon+1, dtype=torch.float32)
+            self.register_buffer('motion_weights', times.cumsum(0).view(1, -1, 1))
+
+    def motion_prior(self, state):
+        # One observed palm displacement, transported into the current palm's axes.
+        rows = state[...,3:].reshape(-1, 2, 2, 3)
+        third = torch.linalg.cross(rows[:,:,0], rows[:,:,1])
+        rotations = torch.cat((rows, third[:,:,None,:]), dim=2)
+        prev, now = rotations[:,0], rotations[:,1]
+        displacement = now.transpose(1,2) @ (state[:,1,:3] - state[:,0,:3]).unsqueeze(-1)
+        turn = prev.transpose(1,2) @ now
+        axis = .5 * torch.stack((turn[:,2,1]-turn[:,1,2], turn[:,0,2]-turn[:,2,0],
+                                  turn[:,1,0]-turn[:,0,1]), dim=-1)
+        sine = torch.linalg.vector_norm(axis, dim=-1, keepdim=True)
+        cosine = .5 * (turn.diagonal(dim1=1, dim2=2).sum(-1,keepdim=True)-1)
+        angle = torch.atan2(sine, cosine)
+        rotvec = axis * torch.where(sine > 1e-6, angle / sine.clamp_min(1e-6), 1.)
+        return torch.cat((displacement.squeeze(-1), rotvec), dim=-1)[:,None] * self.motion_weights
 
     def condition(self,image,state):
         if image.shape[1:]!=(2,512) or state.shape!=(len(image),2,9):
@@ -100,7 +122,8 @@ class LeftPathDP(nn.Module):
                 a,b=self.alpha[tick],self.alpha[self.ticks[i+1]]
                 epsilon=(action-a.sqrt()*clean)/(1-a).sqrt()
                 action=b.sqrt()*clean+(1-b).sqrt()*epsilon
-        return self.action_mean+self.action_scale*clean
+        path = self.action_mean + self.action_scale*clean
+        return path + self.motion_prior(state) if self.velocity_decay else path
 
     @torch.inference_mode()
     def sample(self,image,state,seed=156):

@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from kata import taught
+from kata.grasp_geometry import grasp_windows
 from kata.tasks import TaskCatalog
 from kata.trajectory import taught_replay
 
@@ -21,24 +22,32 @@ class TaughtReferenceTest(unittest.TestCase):
         self.assertEqual(data["commands"].shape, (2673,38))
         self.assertEqual(float(data["time_s"][-1]), 267.2)
         catalog = TaskCatalog(library)
-        steps = catalog.steps("sadocomplete", "start")
-        self.assertEqual([s["skill"] for s in steps], [
-            "plan-taught-reference", "reference-home-v1", "replay-taught-section", "grasp-right-cup-dp",
-            "replay-taught-section", "grasp-kettle-dp", "replay-taught-section", "grasp-left-cup-dp",
-            "replay-taught-section", "grasp-chakin-dp", "replay-taught-section", "reference-home-v1"])
+        task = catalog.tasks["sadocomplete"]
+        self.assertIn("teaching_events", task)
+        self.assertNotIn("steps", task)
+        with self.assertRaisesRegex(ValueError, "Qwen"):
+            catalog.steps("sadocomplete", "start")
         self.assertEqual({k:s["side"] for k,s in config["grasps"].items()},
                          {"right-cup":"right","kettle":"left","left-cup":"left","chakin":"right"})
+        for spec in grasp_windows(config,taught.ROOT).values():
+            data = taught.arrays(spec["wrist_path"],spec["wrist_sha256"])
+            stamps = data["stamps"]
+            self.assertEqual(data["joints"].shape, (len(stamps),38))
+            self.assertTrue(np.all(np.diff(stamps)>0))
+            self.assertEqual(data["offsets"][-1],len(data["jpegs"]))
+            for frame in (spec["start_frame"],spec["grasp_frame"],spec["recorded_until_frame"]):
+                tick = info["origin_ns"] + frame * (10**9//info["fps"])
+                self.assertLessEqual(np.abs(stamps-tick).min(),50_000_000)
+        # Prior runs use the wrist windows and detector contract saved in their profile.
         from kata.observations import recorded_cup_history
-        for name in ("right-cup", "left-cup"):
-            frame = config["grasps"][name]["start_frame"]
-            pair = recorded_cup_history(config, name, frame, 0)
-            fresh = recorded_cup_history(config, name, frame, pair[-1].monotonic_ns+1)
+        old = dict(config, grasps={k:dict(s,start_frame=s["recorded_from_frame"]) for k,s in config["grasps"].items()})
+        for name in ("right-cup","left-cup"):
+            first = old["grasps"][name]["start_frame"]
+            pair = recorded_cup_history(old, name, first, 0)
+            fresh = recorded_cup_history(old, name, first, pair[-1].monotonic_ns+1)
             self.assertGreater(fresh[-1].monotonic_ns, pair[-1].monotonic_ns)
             self.assertTrue(75_000_000 <= pair[1].monotonic_ns-pair[0].monotonic_ns <= 125_000_000)
-            for sample in pair:
-                self.assertEqual(len(sample.cameras), 2)
-                self.assertEqual(sample.joints.shape, (38,))
-                self.assertLessEqual(abs(sample.cameras[0].monotonic_ns-sample.cameras[1].monotonic_ns),50_000_000)
+            self.assertEqual(pair[1].joints.shape,(38,))
         self.assertEqual(catalog.steps("sadocomplete", "home")[0]["profile"], "sadocomplete")
 
     def test_reference_rejoins_the_command_actually_sent_by_dp(self):

@@ -1,20 +1,31 @@
 import type { ExtensionContext, PanelExtensionContext } from "@foxglove/extension";
+import { callTitle, errorLabel, runNote } from "./actionLabels";
 import { RobotScene } from "./scene";
 import { css } from "./style";
-import { Call, CloudData, PerceptionData, SceneData, Status, TOPIC, states } from "./types";
+import {
+  Call, CloudData, displayLayers, FONT_SIZE_PERCENTAGES, ObjectDisplay, PerceptionData,
+  savedFontSizePercent, SceneData, Status, TOPIC, states,
+} from "./types";
+
+const MAX_VISIBLE_CALLS = 5;
 
 const inference = `<div class="workspace"><section class="viewport">
-  <div class="bar"><h2>ロボットと次の動作</h2><button class="small" data-id="view">視点を戻す</button></div>
+  <div class="bar scene-bar"><h2>ロボットと次の動作</h2>
+  <div class="layers" role="group" aria-label="3D表示">
+  <label><input data-id="cloud" type="checkbox"> 机付近の点群を表示</label>
+  <label>物体位置 <select data-id="objects"><option value="markers">位置マーカー</option><option value="models">GLBモデル</option><option value="off">非表示</option></select></label>
+  <button class="small" data-id="view">視点を戻す</button></div></div>
   <div class="canvas" data-id="canvas"></div>
   <div class="leg"><span data-id="reference-legend" hidden><i></i>右手 <i class="left"></i>左手</span>
-  <span data-id="dp-legend" hidden><i class="dp"></i>DP 予測</span><span data-id="path-label">軌跡待ち</span></div>
-  <div class="leg layers"><label><input data-id="cloud" type="checkbox" checked> 机付近の点群</label>
-  <label><input data-id="objects" type="checkbox" checked> 物体の認識位置</label><span data-id="observation">観測待ち</span></div>
-  <div class="leg" data-id="coordinates" hidden></div><div class="leg" data-id="origin">座標を待っています</div></section>
+  <span data-id="dp-legend" hidden><i class="dp"></i>AIの予測線</span><span data-id="path-label">軌跡待ち</span></div>
+  <div class="leg" data-id="observation">点群待ち</div>
+  <div class="leg" data-id="model-status" role="status" hidden></div>
+  <details class="object-coords" data-id="coordinates" hidden><summary data-id="object-summary"></summary><div data-id="object-rows"></div></details><div class="leg" data-id="origin">座標を待っています</div></section>
   <div class="rail"><section class="history"><div class="bar"><h2>スキル呼び出し <small data-id="total"></small></h2>
-  <label><input type="checkbox" data-id="children"> 子スキル</label></div>
+  <label><input type="checkbox" data-id="children"> 子スキル・詳細</label></div>
   <ol data-id="list" aria-label="スキル呼び出し履歴（最新順）"></ol><p class="empty" data-id="empty">呼び出しを待っています</p></section>
-  <section class="control"><div class="state"><h2>推論操作</h2><span class="pill" data-id="state">待機中</span></div>
+  <section class="control"><div class="state"><h2>推論操作</h2><span class="pill" data-id="state">待機中</span>
+  <label class="font-size">文字サイズ<select data-id="font-size"></select></label></div>
   <label class="task">タスク<select data-id="task"></select></label>
   <div class="actions"><button data-act="home">初期位置移動</button><button class="primary" data-act="start">推論開始</button>
   <button class="stop" data-act="stop">推論停止</button></div><p class="note" data-id="note"></p><p class="alert" role="alert" data-id="alert"></p>
@@ -48,7 +59,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
   const name = record ? "録画" : "推論";
   ctx.setDefaultPanelTitle("KATA " + name);
   const host = document.createElement("div");
-  host.style.cssText = "height:100%;width:100%;min-height:0;container-type:inline-size";
+  host.style.cssText = "height:100%;width:100%;min-height:0;container:operator-panel / inline-size";
   ctx.panelElement.replaceChildren(host);
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML =
@@ -73,6 +84,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     busy = false,
     lastBeat = 0,
     wasFresh = false;
+  let rootCalls = new Map<number, Call>();
   let listKey = "",
     sceneKey = "",
     tasksKey = "",
@@ -95,20 +107,57 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     : [];
   let observationKey = "",
     cloudKey = "";
+  let layers = displayLayers(ctx.initialState);
+  let hasCoordinates = false;
+  let tracking: PerceptionData | undefined;
+  let anchor: PerceptionData | undefined;
+  function subscribe() {
+    const topics = record ? ["status"] : ["status", "skills", "scene", "perception", "objects"];
+    if (!record && layers.cloud) topics.push("cloud");
+    ctx.subscribe(topics.map(n => ({ topic: TOPIC + n })));
+  }
   if (!record) {
     try {
       scene = new RobotScene(get("canvas"), (msg) => {
         sceneFault = msg;
         set("origin", "3Dモデルの表示エラー　" + msg);
+      }, (msg) => {
+        set("model-status", msg);
+        get("model-status").hidden = !msg;
       });
     } catch (err) {
       sceneFault = String(err);
       set("origin", "3Dの初期化エラー　" + sceneFault);
     }
-    const layers = () =>
-      scene?.showLayers(get<HTMLInputElement>("cloud").checked, get<HTMLInputElement>("objects").checked);
-    get("cloud").onchange = layers;
-    get("objects").onchange = layers;
+    const fontSize = get<HTMLSelectElement>("font-size");
+    fontSize.replaceChildren(...FONT_SIZE_PERCENTAGES.map((percent) => new Option(percent + "%", String(percent))));
+    fontSize.value = String(savedFontSizePercent(ctx.initialState));
+    const applyFontSize = () =>
+      host.style.setProperty("--rail-font-scale", String(Number(fontSize.value) / 100));
+    const saveDisplay = () =>
+      ctx.saveState({ ...(ctx.initialState as object), layers, fontSizePercent: Number(fontSize.value) });
+    fontSize.onchange = () => {
+      applyFontSize();
+      saveDisplay();
+    };
+    applyFontSize();
+
+    const cloud = get<HTMLInputElement>("cloud"), objects = get<HTMLSelectElement>("objects");
+    cloud.checked = layers.cloud;
+    objects.value = layers.objects;
+    const showLayers = () => {
+      scene?.showLayers(layers.cloud, layers.objects);
+      get("observation").hidden = !layers.cloud;
+      get("coordinates").hidden = layers.objects === "off" || !hasCoordinates;
+    };
+    cloud.onchange = objects.onchange = () => {
+      const cloudChanged = layers.cloud !== cloud.checked;
+      layers = { cloud: cloud.checked, objects: objects.value as ObjectDisplay };
+      if (cloudChanged) subscribe();
+      showLayers();
+      saveDisplay();
+    };
+    showLayers();
     get("view").onclick = () => scene?.home();
     get("children").onchange = () => {
       listKey = "";
@@ -117,15 +166,20 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
   }
   function renderCalls() {
     const children = get<HTMLInputElement>("children").checked;
-    const list = children ? calls : calls.filter((s) => !s.parent);
-    const signature = JSON.stringify([children, list]);
+    const parents = calls.filter((call) => !call.parent);
+    rootCalls = new Map(parents.map((call) => [call.step, call]));
+    const list = children ? calls : parents;
+    const recent = list.slice(-MAX_VISIBLE_CALLS).reverse().map((call) => ({
+      call, label: callTitle(call, rootCalls.get(call.step - 1), status?.run?.task),
+    }));
+    const signature = JSON.stringify([children, list.length, recent]);
     if (signature === listKey) return;
     listKey = signature;
     const ol = get("list"),
       previousTop = ol.scrollTop,
       previousHeight = ol.scrollHeight;
     const frag = document.createDocumentFragment();
-    for (const call of [...list].reverse()) {
+    for (const { call, label } of recent) {
       const row = document.createElement("li"),
         t = document.createElement("time"),
         detail = document.createElement("div");
@@ -134,21 +188,33 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
         flag = document.createElement("em");
       row.className = "step " + (call.parent ? "sub " : "") + call.state;
       t.textContent = "+" + call.at.toFixed(1) + "s";
-      title.textContent =
-        (!call.parent && call.step > 0 ? String(call.step).padStart(2, "0") + "　" : "") + call.name;
-      const path = call.module + (call.name !== call.skill ? " / " + call.skill : "");
-      meta.textContent = [path, call.outputs.length ? "返却 " + call.outputs.join(", ") : "", call.error]
+      const stepNumber = !call.parent && call.step > 0 ? String(call.step).padStart(2, "0") + "　" : "";
+      const phase = label.match(/（[^（）]+）$/u)?.[0];
+      title.textContent = stepNumber + (phase ? label.slice(0, -phase.length) : label);
+      if (phase) {
+        const suffix = document.createElement("span");
+        suffix.textContent = phase;
+        title.append(suffix);
+      }
+      const path = label === call.skill ? call.module : call.module + " / " + call.skill;
+      meta.textContent = [
+        children ? path : "",
+        children && call.outputs.length ? "返却 " + call.outputs.join(", ") : "",
+        call.error && !children ? errorLabel(call.error) : call.error,
+      ]
         .filter(Boolean)
         .join(" · ");
       flag.textContent = states[call.state] ?? call.state;
-      detail.append(title, meta);
+      detail.append(title);
+      if (meta.textContent) detail.append(meta);
       row.append(t, detail, flag);
       frag.append(row);
     }
     ol.replaceChildren(frag);
     ol.scrollTop = previousTop <= 10 ? 0 : previousTop + ol.scrollHeight - previousHeight;
     get("empty").hidden = !!list.length;
-    set("total", list.length ? "(" + list.length + ")" : "");
+    const count = list.length > recent.length ? `最新${recent.length}件 / 全${list.length}件` : `${list.length}件`;
+    set("total", list.length ? count : "");
   }
   function drawStatus() {
     const fresh = Date.now() - lastBeat < 3300 && !!status?.online;
@@ -217,6 +283,8 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
     let note = fresh
       ? (session?.message ?? "")
       : (status?.message ?? "KATA の Foxglove WebSocket に接続してください");
+    if (fresh && !record && status?.run)
+      note = runNote(status.run, rootCalls.get((status.run.step ?? 0) - 1));
     if (fresh && !control) note = "このデータソースは操作に対応していません";
     if (record && fresh && !note)
       note =
@@ -269,6 +337,8 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
   }
   function resetInference() {
     calls = [];
+    hasCoordinates = false;
+    tracking = anchor = undefined;
     cloudKey = observationKey = sceneKey = "";
     scene?.clear();
     scene?.showCloud();
@@ -285,11 +355,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
       new Date(ms).toLocaleTimeString("ja-JP", { hour12: false }) + "." + String(ms % 1000).padStart(3, "0")
     );
   }
-  ctx.subscribe(
-    (record ? ["status"] : ["status", "skills", "scene", "perception", "cloud"]).map((n) => ({
-      topic: TOPIC + n,
-    })),
-  );
+  subscribe();
   ctx.watch("currentFrame");
   ctx.watch("didSeek");
   ctx.watch("colorScheme");
@@ -322,7 +388,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
           calls = data.calls;
           renderCalls();
         }
-        if (msg.topic === TOPIC + "cloud" && !record) {
+        if (msg.topic === TOPIC + "cloud" && !record && layers.cloud) {
           const data = msg.message as CloudData;
           if (status?.run?.run_id && data.run_id !== status.run.run_id) continue;
           const key = JSON.stringify([data.run_id, data.session, data.sequence, data.timestamp_ns, data.table, data.error]);
@@ -341,27 +407,30 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
             );
           }
         }
-        if (msg.topic === TOPIC + "perception" && !record) {
-          const data = msg.message as PerceptionData;
-          if (status?.run?.run_id && data.run_id !== status.run.run_id) continue;
-          const key = JSON.stringify([data.run_id, data.step, data.phase, data.timestamp_ns, data.error]);
+        if (!record && (msg.topic === TOPIC + "objects" || msg.topic === TOPIC + "perception")) {
+          const incoming = msg.message as PerceptionData;
+          if (status?.run?.run_id && incoming.run_id !== status.run.run_id) continue;
+          if (msg.topic === TOPIC + "objects") tracking = incoming;
+          else anchor = incoming;
+          const data = tracking ?? anchor!;
+          const plans = (anchor?.objects ?? []).filter(o => o.planning_position_m).map(o =>
+            "ドライラン計画入力　" + o.planning_position_m!.map(n => n.toFixed(3)).join(" / "));
+          const key = JSON.stringify([data.run_id, data.step, data.phase, data.timestamp_ns, data.objects, data.error, plans]);
           if (key !== observationKey) {
             observationKey = key;
             scene?.showObjects(data.objects);
-            const coords = data.objects
-              .map((obj) => obj.label + "　XYZ (m)　" + obj.position_m.map((n) => n.toFixed(3)).join(" / "))
-              .join("　");
-            const plan = data.objects
-              .filter((obj) => obj.planning_position_m)
-              .map((obj) => obj.planning_position_m!.map((n) => n.toFixed(3)).join(" / "))
-              .join("　");
-            set(
-              "coordinates",
-              (data.timestamp_ns ? "最終観測 " + captureTime(data.timestamp_ns) + "　" : "") +
-                coords +
-                (plan ? "　·　ドライラン計画入力　" + plan : ""),
-            );
-            get("coordinates").hidden = !coords;
+            const sources = { observed: "カメラ実測", hand_estimate: "手先推定", last_seen: "最終観測位置", last_estimate: "最終推定位置" };
+            const lines = data.objects.map(obj => {
+              const source = sources[obj.position_source ?? "observed"];
+              const stamp = obj.observed_ns || data.timestamp_ns;
+              return obj.label + "（" + source + "）　" + obj.position_m.map(n => n.toFixed(3)).join(" / ")
+                + (stamp ? "　最終観測 " + captureTime(stamp) : "");
+            });
+            const moving = data.objects.filter(o => o.position_source === "hand_estimate").map(o => o.label);
+            set("object-summary", data.error ?? ("物体位置 " + lines.length + "件" + (moving.length ? "　手先推定 · " + moving.join("・") : "")));
+            set("object-rows", [...lines, ...plans].join("\n"));
+            hasCoordinates = !!lines.length || !!data.error;
+            get("coordinates").hidden = layers.objects === "off" || !hasCoordinates;
           }
         }
         if (msg.topic === TOPIC + "scene" && !record) {
@@ -379,6 +448,11 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
           const key = JSON.stringify([data.run_id, data.measured, data.table, data.plan, data.prediction]);
           if (key !== sceneKey) {
             sceneKey = key;
+            if (!layers.cloud && cloudKey) {
+              cloudKey = "";
+              scene?.showCloud();
+              set("observation", "点群待ち");
+            }
             scene?.update(data);
             const predicting = !!data.prediction?.points.length;
             get("reference-legend").hidden = !data.plan.length;
@@ -387,7 +461,7 @@ function panel(ctx: PanelExtensionContext, record: boolean) {
               "path-label",
               predicting
                 ? (data.prediction!.side === "right" ? "右手" : "左手") +
-                    (data.prediction!.fixture ? "・検証用録画の予測" : "・最新の予測軌道")
+                    (data.prediction!.fixture ? "・検証用録画の予測" : "")
                 : data.plan.length
                   ? "現在位置から区間の終点まで"
                   : "軌跡待ち",

@@ -1,0 +1,604 @@
+{
+  "tea_bowl": {
+    "label": "茶碗",
+    "min_score": 0.8,
+    "size_m": [
+      0.112,
+      0.118,
+      0.048
+    ],
+    "examples": [
+      {
+        "file": "tea_bowl-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282113757158268",
+        "xyxy": [
+          129,
+          39,
+          158,
+          65
+        ]
+      },
+      {
+        "file": "tea_bowl-2.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282153748250621",
+        "xyxy": [
+          70,
+          53,
+          100,
+          83
+        ]
+      },
+      {
+        "file": "tea_bowl-3.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079431436477903",
+        "xyxy": [
+          124,
+          38,
+          154,
+          63
+        ]
+      },
+      {
+        "file": "tea_bowl-4.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079448417268305",
+        "xyxy": [
+          75,
+          36,
+          104,
+          63
+        ]
+      },
+      {
+        "file": "tea_bowl-5.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282279741345223",
+        "xyxy": [
+          81,
+          53,
+          112,
+          83
+        ]
+      },
+      {
+        "file": "tea_bowl-6.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282378745436224",
+        "xyxy": [
+          81,
+          54,
+          111,
+          83
+        ]
+      },
+      {
+        "file": "tea_bowl-7.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079437811807534",
+        "xyxy": [
+          126,
+          38,
+          154,
+          63
+        ]
+      },
+      {
+        "file": "tea_bowl-8.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079441822091667",
+        "xyxy": [
+          71,
+          5,
+          104,
+          35
+        ]
+      },
+      {
+        "file": "tea_bowl-9.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079444011619117",
+        "xyxy": [
+          75,
+          33,
+          104,
+          61
+        ]
+      },
+      {
+        "file": "tea_bowl-10.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079471407518877",
+        "xyxy": [
+          57,
+          4,
+          89,
+          34
+        ]
+      },
+      {
+        "file": "tea_bowl-11.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079479403004750",
+        "xyxy": [
+          37,
+          0,
+          72,
+          28
+        ]
+      },
+      {
+        "file": "tea_bowl-12.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079481803180674",
+        "xyxy": [
+          73,
+          30,
+          103,
+          59
+        ]
+      },
+      {
+        "file": "tea_bowl-13.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079485202358490",
+        "xyxy": [
+          72,
+          30,
+          103,
+          57
+        ]
+      },
+      {
+        "file": "tea_bowl-14.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282126734884285",
+        "xyxy": [
+          129,
+          29,
+          159,
+          56
+        ]
+      },
+      {
+        "file": "tea_bowl-15.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282133753101769",
+        "xyxy": [
+          68,
+          0,
+          105,
+          33
+        ]
+      },
+      {
+        "file": "tea_bowl-16.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282136759920484",
+        "xyxy": [
+          60,
+          15,
+          103,
+          54
+        ]
+      },
+      {
+        "file": "tea_bowl-17.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282138733534310",
+        "xyxy": [
+          69,
+          34,
+          103,
+          65
+        ]
+      },
+      {
+        "file": "tea_bowl-18.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282144750633243",
+        "xyxy": [
+          70,
+          51,
+          102,
+          82
+        ]
+      },
+      {
+        "file": "tea_bowl-19.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282208757467887",
+        "xyxy": [
+          69,
+          58,
+          100,
+          88
+        ]
+      },
+      {
+        "file": "tea_bowl-20.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282215759697461",
+        "xyxy": [
+          63,
+          8,
+          106,
+          50
+        ]
+      },
+      {
+        "file": "tea_bowl-21.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282219734419688",
+        "xyxy": [
+          5,
+          4,
+          48,
+          47
+        ]
+      },
+      {
+        "file": "tea_bowl-22.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282232730573851",
+        "xyxy": [
+          72,
+          33,
+          110,
+          69
+        ]
+      },
+      {
+        "file": "tea_bowl-23.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282239732676346",
+        "xyxy": [
+          77,
+          47,
+          107,
+          77
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 0
+  },
+  "black_bowl": {
+    "label": "建水",
+    "min_score": 0.86,
+    "size_m": [
+      0.135,
+      0.139,
+      0.083
+    ],
+    "examples": [
+      {
+        "file": "black_bowl-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282144750633243",
+        "xyxy": [
+          5,
+          26,
+          40,
+          57
+        ]
+      },
+      {
+        "file": "black_bowl-2.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079467418800198",
+        "xyxy": [
+          3,
+          25,
+          36,
+          55
+        ]
+      },
+      {
+        "file": "black_bowl-3.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282379746338597",
+        "xyxy": [
+          7,
+          48,
+          39,
+          78
+        ]
+      },
+      {
+        "file": "black_bowl-4.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282113757158268",
+        "xyxy": [
+          5,
+          26,
+          40,
+          57
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 0
+  },
+  "kettle": {
+    "label": "やかん",
+    "min_score": 0.82,
+    "size_m": [
+      0.13,
+      0.15,
+      0.16
+    ],
+    "examples": [
+      {
+        "file": "kettle-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282113757158268",
+        "xyxy": [
+          36,
+          4,
+          69,
+          34
+        ],
+        "spout_line_uv": [
+          [
+            0.39,
+            0.45
+          ],
+          [
+            0.9,
+            0.32
+          ]
+        ]
+      },
+      {
+        "file": "kettle-2.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079431436477903",
+        "xyxy": [
+          44,
+          9,
+          75,
+          35
+        ],
+        "spout_line_uv": [
+          [
+            0.42,
+            0.47
+          ],
+          [
+            0.94,
+            0.49
+          ]
+        ]
+      },
+      {
+        "file": "kettle-3.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079468419810768",
+        "xyxy": [
+          34,
+          4,
+          65,
+          32
+        ],
+        "spout_line_uv": [
+          [
+            0.44,
+            0.52
+          ],
+          [
+            0.9,
+            0.48
+          ]
+        ]
+      },
+      {
+        "file": "kettle-4.png",
+        "task": "sadocupyakan-v2",
+        "timestamp_ns": "1795079485202358490",
+        "xyxy": [
+          32,
+          4,
+          65,
+          32
+        ],
+        "spout_line_uv": [
+          [
+            0.43,
+            0.51
+          ],
+          [
+            0.92,
+            0.47
+          ]
+        ]
+      },
+      {
+        "file": "kettle-5.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282162753804943",
+        "xyxy": [
+          35,
+          4,
+          68,
+          35
+        ],
+        "spout_line_uv": [
+          [
+            0.45,
+            0.42
+          ],
+          [
+            0.9,
+            0.31
+          ]
+        ]
+      },
+      {
+        "file": "kettle-6.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282178750868148",
+        "xyxy": [
+          42,
+          21,
+          75,
+          52
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 1,
+    "spout_axis": [
+      -1,
+      0,
+      0
+    ]
+  },
+  "tea_caddy": {
+    "label": "棗",
+    "min_score": 0.9,
+    "size_m": [
+      0.052,
+      0.062,
+      0.058
+    ],
+    "examples": [
+      {
+        "file": "tea_caddy-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282113757158268",
+        "xyxy": [
+          71,
+          28,
+          87,
+          44
+        ]
+      },
+      {
+        "file": "tea_caddy-2.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282371741244519",
+        "xyxy": [
+          85,
+          24,
+          101,
+          41
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 0
+  },
+  "tea_whisk": {
+    "label": "茶筅",
+    "min_score": 0.87,
+    "size_m": [
+      0.034,
+      0.047,
+      0.118
+    ],
+    "examples": [
+      {
+        "file": "tea_whisk-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282113757158268",
+        "xyxy": [
+          94,
+          21,
+          109,
+          41
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 0
+  },
+  "tea_cloth": {
+    "label": "茶巾",
+    "min_score": 0.89,
+    "size_m": [
+      0.049,
+      0.068,
+      0.033
+    ],
+    "examples": [
+      {
+        "file": "tea_cloth-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282113757158268",
+        "xyxy": [
+          101,
+          47,
+          120,
+          62
+        ]
+      },
+      {
+        "file": "tea_cloth-2.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282193731160623",
+        "xyxy": [
+          102,
+          47,
+          120,
+          62
+        ]
+      },
+      {
+        "file": "tea_cloth-3.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282273731563801",
+        "xyxy": [
+          89,
+          58,
+          105,
+          74
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 2
+  },
+  "whisk_rest": {
+    "label": "茶筅立て",
+    "min_score": 0.94,
+    "size_m": [
+      0.017,
+      0.029,
+      0.034
+    ],
+    "examples": [
+      {
+        "file": "whisk_rest-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282307752443242",
+        "xyxy": [
+          94,
+          33,
+          104,
+          46
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 0
+  },
+  "gotoku": {
+    "label": "五徳",
+    "min_score": 0.93,
+    "size_m": [
+      0.063,
+      0.072,
+      0.043
+    ],
+    "examples": [
+      {
+        "file": "gotoku-1.png",
+        "task": "sadocomplete",
+        "timestamp_ns": "1796282181753149851",
+        "xyxy": [
+          46,
+          18,
+          65,
+          35
+        ]
+      }
+    ],
+    "yaw_symmetry_order": 3
+  }
+}

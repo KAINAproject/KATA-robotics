@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Index real D435 RGB-D frames on the teaching clock for the Foxglove dry-run."""
+"""Index D435 clouds and original camera JPEGs on the Foxglove teaching clock."""
 import argparse
 from hashlib import file_digest
 from io import BytesIO
@@ -7,7 +7,7 @@ from itertools import groupby
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import cv2
 import numpy as np
@@ -15,11 +15,32 @@ from rosbags.rosbag2 import Reader
 from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
 
 from kaina_policy.foreground_pointcloud import depth_rays
+from kata.camera_topics import RGBD, RGB_TOPICS
 
 STRIDE = 8
 
-RGB = "/camera/center/rgb"
-DEPTH = "/camera/center/depth/image_raw"
+RGB, DEPTH = RGBD["d435"]
+CAMERA_BY_TOPIC = {topic: name for name, topic in RGB_TOPICS.items()}
+
+
+def save_image(out, codec, images, origin, connection, payload):
+    camera = CAMERA_BY_TOPIC[connection.topic]
+    image = codec.typestore.deserialize_cdr(payload, connection.msgtype)
+    stamp = image.header.stamp.sec * 10**9 + image.header.stamp.nanosec
+    if stamp <= 0 or not image.header.frame_id:
+        raise ValueError(f"Missing capture time or optical frame on {connection.topic}")
+    source = images.setdefault(camera, dict(frame_id=image.header.frame_id, stamps=[]))
+    if source["frame_id"] != image.header.frame_id:
+        raise ValueError(f"Optical frame changed on {connection.topic}")
+    stamps = source["stamps"]
+    # Keep one original JPEG per 100 ms of capture time, across segment boundaries.
+    if stamps and (stamp - origin) // 100_000_000 <= (stamps[-1] - origin) // 100_000_000:
+        return
+    data = image.data.tobytes()
+    if "jpeg" not in image.format.lower() or not data.startswith(b"\xff\xd8"):
+        raise ValueError(f"Expected JPEG on {connection.topic}")
+    out.writestr(f"images/{camera}/{stamp}.jpg", data, compress_type=ZIP_STORED)
+    stamps.append(stamp)
 
 
 def checksum(path):
@@ -91,6 +112,7 @@ def main():
         path = Path(tmp) / archive
         last_bucket = -1
         count = 0
+        images = {}
         with ZipFile(path, "w", compression=ZIP_DEFLATED, compresslevel=1) as out:
             rays = depth_rays(calibration, stride=STRIDE)
             encoded = BytesIO()
@@ -106,13 +128,16 @@ def main():
                 if checksum(bag / (bag.name + ".mcap")) != seg["sha256"]:
                     raise ValueError(f"Changed recording part {bag.name}")
                 with Reader(bag) as reader:
-                    streams = [c for c in reader.connections if c.topic in {RGB, DEPTH}]
+                    streams = [c for c in reader.connections if c.topic in CAMERA_BY_TOPIC or c.topic == DEPTH]
                     for stamp, rows in groupby(reader.messages(streams), key=lambda row:row[1]):
+                        pair = {}
+                        for conn, _, raw in rows:
+                            if conn.topic in CAMERA_BY_TOPIC:
+                                save_image(out, codec, images, origin, conn, raw)
+                            if conn.topic in (RGB, DEPTH):
+                                pair[conn.topic] = (conn, raw)
                         bucket = (stamp - origin) // 200_000_000
-                        if bucket <= last_bucket:
-                            continue
-                        pair = {conn.topic:(conn, raw) for conn, _, raw in rows}
-                        if len(pair) != 2:
+                        if bucket <= last_bucket or len(pair) != 2:
                             continue
                         out.writestr(f"{stamp}.rgbd", decode(pair, codec, calibration))
                         last_bucket = bucket
@@ -122,9 +147,10 @@ def main():
                 raise ValueError("Recording has no D435 frame sequence")
             out.writestr("index.json", json.dumps(dict(task=args.profile.stem, frame=profile["ee_frame"],
                          fps=fps, origin_ns=origin, session=session["session_id"], episode=episode,
-                         calibration=display_calibration, manifest_sha256=expected_manifest, parts=[s["sha256"] for s in segments])))
+                         calibration=display_calibration, manifest_sha256=expected_manifest,
+                         parts=[s["sha256"] for s in segments], images=images)))
         path.replace(dest / archive)
-    print(archive, count, "D435 frames", flush=True)
+    print(archive, count, "D435 clouds; JPEGs", {c: len(v["stamps"]) for c, v in images.items()}, flush=True)
 
 
 if __name__ == "__main__":

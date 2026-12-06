@@ -1,78 +1,13 @@
 {
   "id": "sadocomplete",
   "name": "通しのお点前（sadoComplete v0.1）",
-  "steps": [
-    {
-      "skill": "plan-taught-reference",
-      "profile": "sadocomplete"
-    },
-    {
-      "skill": "reference-home-v1",
-      "profile": "sadocomplete",
-      "args": {
-        "phase": "start"
-      }
-    },
-    {
-      "skill": "replay-taught-section",
-      "profile": "sadocomplete",
-      "args": {
-        "until": "right-cup"
-      }
-    },
-    {
-      "skill": "grasp-right-cup-dp",
-      "profile": "sadocomplete"
-    },
-    {
-      "skill": "replay-taught-section",
-      "profile": "sadocomplete",
-      "args": {
-        "after": "right-cup",
-        "until": "kettle"
-      }
-    },
-    {
-      "skill": "grasp-kettle-dp",
-      "profile": "sadocomplete"
-    },
-    {
-      "skill": "replay-taught-section",
-      "profile": "sadocomplete",
-      "args": {
-        "after": "kettle",
-        "until": "left-cup"
-      }
-    },
-    {
-      "skill": "grasp-left-cup-dp",
-      "profile": "sadocomplete"
-    },
-    {
-      "skill": "replay-taught-section",
-      "profile": "sadocomplete",
-      "args": {
-        "after": "left-cup",
-        "until": "chakin"
-      }
-    },
-    {
-      "skill": "grasp-chakin-dp",
-      "profile": "sadocomplete"
-    },
-    {
-      "skill": "replay-taught-section",
-      "profile": "sadocomplete",
-      "args": {
-        "after": "chakin"
-      }
-    },
-    {
-      "skill": "reference-home-v1",
-      "profile": "sadocomplete",
-      "args": {
-        "phase": "return"
-      }
+  "profile": "sadocomplete",
+  "teaching_events": {
+    "evidence": "task-evidence",
+    "verified": {
+      "file": "sadocomplete.qwen.json",
+      "sha256": "5de7b9b4762bb59964e091a174f8677741a1478236806582ee87de120364955e",
+      "evidence_key": "f667c289c64e01cae07ac8b4280db4ef866f570ef9915d737c33d68769d25b82"
     }
-  ]
+  }
 }

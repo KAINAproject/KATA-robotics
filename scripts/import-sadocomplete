@@ -5,6 +5,7 @@ from hashlib import file_digest
 import json
 from pathlib import Path
 import shutil
+import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -40,10 +41,10 @@ def import_episode(root, out, cup_asset, config):
     first = segments[0]["first_timestamp_ns"]
     period = 10**9 // ref["fps"]
     topics = {"/camera/wrist/left/rgb":"wrist_left", "/camera/wrist/right/rgb":"wrist_right"}
-    bounds = {name: (first + spec.get("recorded_from_frame", spec["start_frame"]) * period - 350_000_000,
+    bounds = {name: (first + spec.get("recorded_from_frame", spec.get("start_frame")) * period - 350_000_000,
                      first + spec["end_frame"] * period + 450_000_000) for name, spec in config["grasps"].items()}
     paths = {name: {} for name,spec in config["grasps"].items() if spec["policy"] == "grasp_path"}
-    cup_bounds = [bounds[name] for name,spec in config["grasps"].items() if spec["policy"] == "cup_pick"]
+    cup_bounds = [bounds[name] for name,spec in config["grasps"].items() if spec["policy"] in {"cup_pick", "cup_path"}]
     cup_views = {camera:{} for camera in topics.values()}
     timed_joints, nearest = {}, {}
     clocks = {"/kaina/kainacommand/command": [], "/joint_states": []}
@@ -131,9 +132,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--destination", type=Path, default=Path("assets/sadocomplete"))
+    parser.add_argument("--grasp-approaches-only", action="store_true")
     args = parser.parse_args()
     root, dest = args.source.resolve(), args.destination.resolve()
     config = read(Path(__file__).resolve().parents[1] / "library/profiles/sadocomplete.json")
+    library = Path(__file__).resolve().parents[1]/"library"
+    sys.path.insert(0,str(library.parent))
+    if args.grasp_approaches_only:
+        from kata.recorded_grasps import import_approaches
+        return import_approaches(root, dest, config, library)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=dest.parent) as staging:
         out = Path(staging) / "bundle"
@@ -145,7 +152,23 @@ def main():
         cup_checksum = digest(cup_asset)
         if cup_checksum != config["cup_pick"]["observation_sha256"]:
             raise ValueError(f"Tea bowl recording checksum differs: {cup_checksum}")
+        cup_paths = {}
         for name, spec in config["grasps"].items():
+            if spec["policy"] == "cup_path":
+                source = root / "outputs/wrist_dp" / spec["training_run"]
+                training = read(source/"training.json")
+                cfg = training["config"]
+                if (cfg["grasp_side"] != spec["side"] or cfg["horizon"] != 10
+                        or training["identity"]["mask_sha256"] != spec["mask_sha256"]
+                        or training["identity"]["encoder_sha256"] != config["encoder_sha256"]
+                        or training["identity"]["camera_sha256"] != config["camera_sha256"]
+                        or training["identity"]["anchor_dp_io"] != anchor_grasp_io(spec["side"])
+                        or training["checkpoint_sha256"] != spec["checkpoint_sha256"]):
+                    raise ValueError(f"{name} training contract differs")
+                output = Path(staging) / f"{name}-path.pt"
+                shutil.copyfile(checked(source/"path.pt", spec["checkpoint_sha256"]), output)
+                cup_paths[name] = output
+                continue
             if spec["policy"] == "cup_pick":
                 side = spec["side"]
                 source = root / "outputs/wrist_dp" / config["cup_pick"]["training_run"] / side / "training/checkpoint"
@@ -177,8 +200,15 @@ def main():
         else:
             cups.replace(out / cups.name)
             out.replace(dest)
+        # New policies have individual hashes in the profile; the immutable recording keeps its identity.
+        for path in cup_paths.values():
+            path.replace(dest/path.name)
         print(f'{manifest["frames"]} frames, {len(manifest["parts"])} recording parts, '
               f'manifest {digest(dest/"manifest.json")}, cup observations {cup_checksum}')
+
+    if "grasp_control" in config:
+        from kata.recorded_grasps import import_approaches
+        import_approaches(root, dest, config, library)
 
 
 if __name__ == "__main__":

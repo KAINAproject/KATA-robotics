@@ -49,6 +49,7 @@ class CupMoveUmiService:
         from kata.trajectory.cup_pick import CupPickPolicies
         self.grasps = GraspPolicies(self.visual, self.config, manifest['encoder_sha256'])
         self.cup_picks = CupPickPolicies()
+        self.preloaded_cups = {}
         self.cache = OrderedDict()
         self.lock = Lock()
         self.identity = dict(name=NAME, task='cupmovev3', schema=SCHEMA, action_steps=1, seed=INFERENCE_SEED, requires_visible_cup=True,
@@ -62,7 +63,7 @@ class CupMoveUmiService:
         self._worker.shutdown(cancel_futures=True)
 
     def health(self):
-        return dict(status='ok', **self.identity)
+        return dict(status='ok', preloaded_cups=self.preloaded_cups, **self.identity)
 
     def reset(self):
         with self.lock:
@@ -126,6 +127,14 @@ class CupMoveUmiService:
     def prepare_grasp(self, config, target):
         self._worker.submit(self.grasps.prepare, config, target).result()
 
+    def preload_cups(self, profile):
+        from kata import taught
+        config = json.loads(profile.read_bytes())
+        for name, spec in config['grasps'].items():
+            if spec['policy'] == 'cup_path' and (taught.ROOT/(name+'-path.pt')).is_file():
+                self.prepare_grasp(config, name)
+                self.preloaded_cups[name] = spec['checkpoint_sha256']
+
     def predict_grasp(self, config, target, observation, palms):
         return self._worker.submit(self.grasps.predict, config, target, observation, palms).result()
 
@@ -181,6 +190,7 @@ class CupMoveUmiService:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
+    parser.add_argument('--grasp-profile', type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--port', type=int)
     mode.add_argument('--check', action='store_true')
@@ -194,6 +204,8 @@ def main():
     torch.set_num_threads(2)
     with closing(CupMoveUmiService(args.bundle)) as policy:
         from kata.trajectory.wrist_dp import WristDP
+        if args.grasp_profile:
+            policy.preload_cups(args.grasp_profile)
         serve(WristDP(policy, args.bundle), args.port, max_request_bytes=64 * 1024 * 1024)
 
 

@@ -49,7 +49,8 @@ def detection_view(frame, coordinate_frame, detection, handover):
         objects.append(dict(id=name, label="カップ（受け渡し）" if handover else "カップ（右側）",
                             position_m=np.asarray(anchors[name])[:3,3].tolist(), bounds_m=quality[name]["bounds"]))
     return dict(frame=coordinate_frame, camera="D435", timestamp_ns=str(frame["timestamp_ns"]),
-                sequence=str(frame["sequence"]), objects=objects)
+                sequence=str(frame["sequence"]), objects=objects,
+                **({"session":str(frame["session_id"])} if "session_id" in frame else {}))
 
 
 def observation(frame, mount, coordinate_frame, detection, handover):
