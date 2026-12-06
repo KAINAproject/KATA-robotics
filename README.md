@@ -1,6 +1,6 @@
 # KATA — 型
 
-Knowledge-guided Assembly for Task Acquisition。Jetsonで技能を組み合わせて実行するロボット制御プロジェクト。最初のタスクは、現行のカップとやかんの教示軌道を使う `SadoCupYakan v2 AnchorReplay`。通し教示を使う `sadocomplete` も、Foxgloveまたはスマホから開始・停止・初期姿勢への移動を操作できる。
+Knowledge-guided Assembly for Task Acquisition。Jetsonで技能を組み合わせて実行するロボット制御プロジェクト。最初のタスクは、現行のカップとやかんの教示軌道を使う `SadoCupYakan v2 AnchorReplay`。通し教示を使う `sadocomplete` も、Foxgloveまたはスマホから開始・停止・初期姿勢への移動を操作できる。 [学習済み重み（Hugging Face）](https://huggingface.co/Hidemitsu-Nishioka/KATA-robotics-weights)
 
 ## 起動
 
@@ -254,9 +254,15 @@ Executor の全スキル呼び出し・戻り値の要約・エラーは `skill-
 
 ## 学習済み重み
 
-コードのリポジトリ名は `KATA-robotics`、重みの配布先はHugging Faceの `Hidemitsu-Nishioka/KATA-robotics-weights` を予定しています。対応する重みのコミットは `c97f4993b3a2ad81642b6dc46f67b2f4368593e4` です。Jetsonと手元では、KATAの隣にある `kata-robotics-weights/` に重み12個と設定6個を配置しています。[重みと設定のSHA-256](library/model-weights.sha256)
+把持・物体認識・エンコーダーの重み12個と推論設定6個（計4.27 GB）を公開しています。[固定版 `77cf75a` のファイル一覧](https://huggingface.co/Hidemitsu-Nishioka/KATA-robotics-weights/tree/77cf75a3d3a14df356d948d7660aebb169653fcc)・[ファイルごとのSHA-256](library/model-weights.sha256)
 
-KATAのルートで次を実行すると、重みを検証して推論時の配置にコピーできます。Git LFSでモデルリポジトリをクローンした場合は、そこで `git lfs pull` を実行し、下の `weights_dir` にクローン先を指定してください。
+初めて取得する場合は、KATAのルートで次を実行してください。
+
+```bash
+hf download Hidemitsu-Nishioka/KATA-robotics-weights --revision 77cf75a3d3a14df356d948d7660aebb169653fcc --local-dir ../kata-robotics-weights
+```
+
+取得した重みは、次の手順で検証し、推論用の `assets/` に配置します。Git LFSでモデルリポジトリをクローンした場合は、そこで `git lfs pull` を実行し、下の `weights_dir` にクローン先を指定してください。
 
 ```bash
 weights_dir=../kata-robotics-weights
