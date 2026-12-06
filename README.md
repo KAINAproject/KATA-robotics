@@ -252,6 +252,22 @@ python3 -m kata.teaching_events library/annotations/sadocomplete.json "$work/evi
 
 Executor の全スキル呼び出し・戻り値の要約・エラーは `skill-calls.jsonl` に残る。`id` と `parent` で、把持補正から観測や区間再生までを追跡できる。観測と送信境界の記録は各ステップの `scene.json` と `boundary.json`。大きな軌道配列は `plan/trajectory.npz`、`approach.npz`、`correction.npz` に置き、Executor が参照を引き渡す。受け手が腕・ステップ・SHA-256を照合する。I/Oの全指令と実測値は `robot-io.jsonl`、送信件数と終了理由は `robot-io.json` に保存する。
 
+## 学習済み重み
+
+対応するモデルリポジトリは `kata-robotics-weights`、固定コミットは `c97f4993b3a2ad81642b6dc46f67b2f4368593e4`。Hugging Faceでの配布先には `Hidemitsu-Nishioka/kata-robotics-weights` を予定しています。重み12個と設定6個を、Jetsonと手元のKATAの隣にある同名のディレクトリに用意しています。各ファイルをコード側から照合できます。[重みと設定のSHA-256](library/model-weights.sha256)
+
+KATAのルートで次を実行すると、重みを検証して推論時の配置にコピーできます。Git LFSでモデルリポジトリをクローンした場合は、先にそちらで `git lfs pull` を実行してください。
+
+```bash
+weights_dir=../kata-robotics-weights
+manifest="$PWD/library/model-weights.sha256"
+(cd "$weights_dir" && sha256sum -c "$manifest") &&
+  rsync -a "$weights_dir/assets/" ./assets/ &&
+  sha256sum -c "$manifest"
+```
+
+タスク理解にはOllama `0.40.21` の `qwen4:35b-a3b-q4_K_M` を使います。配布元マニフェストのSHA-256は `2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd` です。モデル本体と画像プロジェクターの取得先・ハッシュ、Jetsonにインストールしたマニフェストはモデルリポジトリに収録しています。[Ollamaの配布元](https://registry.ollama.ai/v2/library/qwen4/manifests/35b-a3b-q4_K_M)
+
 ## 再構築と検証
 
 `kata/` に実行器、観測の再試行、送信ログ処理、手首カメラの起動処理を置く。`compat/` は現行版から移したアンカー計画・視覚補正・送信処理・推論サービス、`vendor/` は推論と手首カメラに必要な既存Pythonモジュール。Pinocchio・CUDA・Zenoh/CDRなどは検証済みのJetson用ベースイメージを使う。
