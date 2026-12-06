@@ -254,9 +254,9 @@ Executor の全スキル呼び出し・戻り値の要約・エラーは `skill-
 
 ## 学習済み重み
 
-対応するモデルリポジトリは `kata-robotics-weights`、固定コミットは `c97f4993b3a2ad81642b6dc46f67b2f4368593e4`。Hugging Faceでの配布先には `Hidemitsu-Nishioka/kata-robotics-weights` を予定しています。重み12個と設定6個を、Jetsonと手元のKATAの隣にある同名のディレクトリに用意しています。各ファイルをコード側から照合できます。[重みと設定のSHA-256](library/model-weights.sha256)
+コードのリポジトリ名は `KATA-robotics`、重みの配布先はHugging Faceの `Hidemitsu-Nishioka/KATA-robotics-weights` を予定しています。対応する重みのコミットは `c97f4993b3a2ad81642b6dc46f67b2f4368593e4` です。Jetsonと手元では、KATAの隣にある `kata-robotics-weights/` に重み12個と設定6個を配置しています。[重みと設定のSHA-256](library/model-weights.sha256)
 
-KATAのルートで次を実行すると、重みを検証して推論時の配置にコピーできます。Git LFSでモデルリポジトリをクローンした場合は、先にそちらで `git lfs pull` を実行してください。
+KATAのルートで次を実行すると、重みを検証して推論時の配置にコピーできます。Git LFSでモデルリポジトリをクローンした場合は、そこで `git lfs pull` を実行し、下の `weights_dir` にクローン先を指定してください。
 
 ```bash
 weights_dir=../kata-robotics-weights
