@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
 
-MEDIA = {"rollout.mp4", "summary.json", "steps.jsonl", "prediction.jpg", "scene.jpg"}
+MEDIA = {"rollout.mp4", "summary.json", "steps.jsonl", "prediction.jpg", "scene.jpg", "camera-comparison.jpg"}
 
 
 class Player(BaseHTTPRequestHandler):
@@ -36,6 +36,7 @@ class Player(BaseHTTPRequestHandler):
                             dict(
                                 id=summary.parent.name,
                                 mask_iou=info.get("median_mask_iou"),
+                                has_camera_comparison=(summary.parent / "camera-comparison.jpg").is_file(),
                                 **{
                                     k: info[k]
                                     for k in (

@@ -10,7 +10,7 @@ dl{display:flex;flex-wrap:wrap;gap:14px 40px;border-bottom:1px solid #344446;pad
 <main><h1>MuJoCo 把持シミュレーション</h1><label for="run">動作と初期配置</label><select id="run"></select>
 <p id="state" role="status"></p><section id="detail" hidden><video controls muted autoplay loop playsinline aria-label="ロボットと手首カメラ"></video>
 <dl><div><dt>終了理由</dt><dd id="result"></dd></div><div><dt>予測回数</dt><dd id="count"></dd></div><div><dt>終了時の掌と教示把持位置の距離</dt><dd id="distance"></dd></div><div id="agreement" hidden><dt>認識と可視領域の重なり（IoU中央値）</dt><dd id="iou"></dd></div></dl>
-<a id="movie">MP4を開く</a><a id="report">実行記録</a></section></main>
+<a id="movie">MP4を開く</a><a id="comparison" hidden>教示と仮想の手首カメラを比較</a><a id="report">実行記録</a></section></main>
 <script>
 const id = name => document.getElementById(name);
 const titles = {'right-cup':'右手で茶碗を掴む','left-cup':'左手で茶碗を掴む',kettle:'左手でやかんを掴む',chakin:'右手で茶巾を掴む'};
@@ -38,6 +38,7 @@ async function load(){
   id('distance').textContent=(r.final_distance_m*1000).toFixed(1)+' mm';
   id('agreement').hidden=r.mask_iou==null;
   if(r.mask_iou!=null) id('iou').textContent=(r.mask_iou*100).toFixed(1)+'%';
+  id('comparison').hidden=!r.has_camera_comparison;id('comparison').href=dir+'camera-comparison.jpg';
   id('movie').href=video.src;id('report').href=dir+'summary.json';id('detail').hidden=false;
   const url=new URL(location.href);url.searchParams.set('run',r.id);history.replaceState(null,'',url);
  }

@@ -1,34 +1,68 @@
 {
   "right": {
     "pos": [
-      0.045,
-      -0.045,
-      -0.045
+      -0.01628932302266606,
+      0.013997248296664013,
+      0.014600317229289535
     ],
     "quat_wxyz": [
-      -0.10291321858763133,
-      0.9390075160107779,
-      -0.2157876933551471,
-      0.24720320732479997
+      0.5722055148486693,
+      -0.4552301285813619,
+      0.47299169689386067,
+      -0.49155389681908973
     ],
-    "fit_samples": 222,
-    "check_samples": 56,
-    "median_center_error_px": 27.6
+    "method": "fit of URDF finger landmarks to rectified teaching frames",
+    "fit_frames_s": [
+      0,
+      140,
+      172
+    ],
+    "check_frames_s": [
+      6,
+      136,
+      155
+    ],
+    "check_landmarks": 14,
+    "check_median_px": 9.6,
+    "previous_check_median_px": 192.8,
+    "check_image_wh": [
+      392,
+      224
+    ],
+    "parent_frame": "R_hand_base_ver.6",
+    "rotation_convention": "parent_from_MuJoCo_camera (wxyz, +X right, +Y up, -Z forward)"
   },
   "left": {
     "pos": [
-      0.045,
-      -0.045,
-      0.045
+      -0.02490153836841169,
+      -0.014468476105695042,
+      0.01554130197427374
     ],
     "quat_wxyz": [
-      0.5344567600461255,
-      -0.34813303031138054,
-      0.5694521773552973,
-      -0.518539856281583
+      -0.4564686660580258,
+      0.4438758903300823,
+      -0.4784405876828319,
+      0.6047356074753576
     ],
-    "fit_samples": 254,
-    "check_samples": 64,
-    "median_center_error_px": 36.3
+    "method": "fit of URDF finger landmarks to rectified teaching frames",
+    "fit_frames_s": [
+      0,
+      60,
+      119
+    ],
+    "check_frames_s": [
+      77,
+      95,
+      155
+    ],
+    "check_landmarks": 13,
+    "check_median_px": 5.8,
+    "previous_check_median_px": 27.7,
+    "check_image_wh": [
+      392,
+      224
+    ],
+    "parent_frame": "L_hand_base_ver.6",
+    "rotation_convention": "parent_from_MuJoCo_camera (wxyz, +X right, +Y up, -Z forward)"
   }
 }

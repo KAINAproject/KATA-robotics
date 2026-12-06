@@ -19,6 +19,7 @@ from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
 from policies.reference_replay.pinocchio_ik import IKError, TablePinocchioIK
 from tools.reference_ee_kinematics import EE_LINKS, model_contract
 
+from .camera_comparison import save_comparison
 from .policy import InvalidPrediction, Policy
 from .scene import LIBRARY, TOOLS, build
 from .video import Movie, Views
@@ -155,6 +156,7 @@ def rollout(args):
         return rgb, mask, diagnostics
 
     try:
+        comparison = save_comparison(output, config, spec, model, sim, views.wrist)
         for frame in range(start, first):
             if frame == first - 1:
                 rgb, mask, _ = observe()
@@ -273,6 +275,7 @@ def rollout(args):
         mask_sha256=spec["mask_sha256"] if args.mask == "rgb" else None,
         mujoco=mujoco.__version__,
         wrist_mount=wrist[spec["side"]],
+        wrist_camera=views.wrist.metadata, camera_comparison=comparison,
         **scene,
     )
     ious = [r["mask_iou"] for r in log if "mask_iou" in r]

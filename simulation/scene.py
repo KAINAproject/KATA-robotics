@@ -18,6 +18,8 @@ import trimesh
 from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
 from tools.reference_ee_kinematics import EE_LINKS, V4_URDF, model_contract
 
+from .wrist_camera import camera_orientations
+
 MODELS = Path("/models")
 LIBRARY = Path("/kata/library")
 MASSES = {
@@ -277,18 +279,9 @@ def build(config, frame, target, offset, wrist):
     for side, link in zip(("right", "left"), EE_LINKS):
         body = world.find(f".//body[@name='{link}']")
         mount = wrist[side]
-        horizontal = json.loads(Path("/reference/visual_servo_dp/camera.json").read_bytes())[
-            "rectified_horizontal_fov_degrees"
-        ]
-        fovy = np.rad2deg(2 * np.arctan(np.tan(np.deg2rad(horizontal / 2)) * 360 / 640))
-        child(
-            body,
-            "camera",
-            name=side + "_wrist",
-            pos=vec(mount["pos"]),
-            quat=vec(mount["quat_wxyz"]),
-            fovy=fovy,
-        )
+        for face, orientation in camera_orientations(mount):
+            child(body, "camera", name=f"{side}_wrist_{face}", pos=vec(mount["pos"]),
+                  quat=vec(orientation), fovy=90)
     stamp, objects = scene_objects(config, frame)
     ident = TOOLS[target]
     if not any(o["id"] == ident for o in objects):

@@ -5,11 +5,13 @@ import cv2
 import mujoco
 import numpy as np
 
+from .wrist_camera import WristCamera
+
 
 class Views:
     def __init__(self, model, data, target, side):
         self.data, self.side = data, side
-        self.wrist = mujoco.Renderer(model, 360, 640)
+        self.wrist = WristCamera(model, side)
         self.overview = mujoco.Renderer(model, 480, 720)
         self.target = model.geom(target + "_visual").id
         self.camera = mujoco.MjvCamera()
@@ -17,24 +19,7 @@ class Views:
         self.camera.distance, self.camera.azimuth, self.camera.elevation = 1.25, 135, -25
 
     def wrist_images(self, segmentation):
-        self.wrist.update_scene(self.data, camera=self.side + "_wrist")
-        rgb = self.wrist.render()
-        rgb = cv2.resize(
-            cv2.resize(rgb, (392, 220), interpolation=cv2.INTER_AREA),
-            (392, 224),
-            interpolation=cv2.INTER_CUBIC,
-        )
-        mask = None
-        if segmentation:
-            self.wrist.enable_segmentation_rendering()
-            try:
-                ids = self.wrist.render()
-            finally:
-                self.wrist.disable_segmentation_rendering()
-            visible = (ids[:, :, 0] == self.target) & (ids[:, :, 1] == mujoco.mjtObj.mjOBJ_GEOM)
-            mask = cv2.resize(
-                visible.astype(np.uint8), (392, 224), interpolation=cv2.INTER_NEAREST
-            ).astype(bool)
+        _, rgb, mask = self.wrist.capture(self.data, self.target if segmentation else None)
         return rgb, mask
 
     def draw(self, palm, path, wrist, mask, title, detail):
