@@ -105,6 +105,11 @@ class GraspPolicies:
             masks.append(np.unpackbits(np.frombuffer(packed, dtype=np.uint8)).reshape(224,392))
         if len(masks) != 2 or not masks[-1].any():
             raise ValueError("Cannot predict a grasp without the current object mask")
+        return self.predict_masks(config, name, masks, palms)
+
+    @torch.inference_mode()
+    def predict_masks(self, config, name, masks, palms):
+        """Predict from two rectified binary masks on the model owner's CUDA stream."""
         path = self.prepare(config, name).predict(masks, palms)
         if path.shape != (10,6) or not np.isfinite(path).all():
             raise ValueError("Expected ten finite palm-local XYZ/rotation-vector waypoints")
@@ -116,6 +121,21 @@ def root_path(palm, waypoints):
     delta[:, :3, 3] = waypoints[:, :3]
     delta[:, :3, :3] = Rotation.from_rotvec(waypoints[:, 3:]).as_matrix()
     return palm @ delta
+
+
+def grasp_waypoint(solver, reference, current, hand, palm, predicted, *, cup, entry_offset, tick):
+    """Apply the first palm-local prediction with the same entry blend and IK on every backend."""
+    base = palm
+    if cup and tick < cup["entry_blend_frames"]:
+        t = (tick+1) / cup["entry_blend_frames"]
+        base = interpolate_pose(entry_offset @ palm, palm, t*t*(3-2*t))
+    goal = root_path(base, predicted[:1])[0]
+    seed = reference.copy()
+    seed[ARM_INDICES[hand]] = current[ARM_INDICES[hand]]
+    command, _ = solver.solve(goal, reference, seed, hand)
+    if cup and (not np.isfinite(command).all() or np.max(abs(command)) > 3.14):
+        raise ValueError("Cup joint command is outside the robot command contract")
+    return command, goal
 
 
 def grasp(job, config, name, predict, stop):
@@ -181,18 +201,10 @@ def grasp(job, config, name, predict, stop):
             if check["converged"]:
                 break
 
-        goal = goals[0]
-        if cup and frame-first < cup["entry_blend_frames"]:
-            t = (frame-first+1) / cup["entry_blend_frames"]
-            base = interpolate_pose(entry_offset @ palms[-1], palms[-1], t*t*(3-2*t))
-            goal = root_path(base, predicted[:1])[0]
-        # The fingers stay at their pre-grasp teaching command while waiting for convergence.
+        # Keep the fingers at the taught pre-grasp command until convergence.
         reference = commands[min(frame+1, preclosure)]
-        seed = reference.copy()
-        seed[ARM_INDICES[hand]] = current[ARM_INDICES[hand]]
-        command, _ = solver.solve(goal, reference, seed, hand)
-        if cup and (not np.isfinite(command).all() or np.max(abs(command)) > 3.14):
-            raise ValueError("Cup joint command is outside the robot command contract")
+        command, goal = grasp_waypoint(solver, reference, current, hand, palms[-1], predicted,
+                                      cup=cup, entry_offset=entry_offset if cup else None, tick=frame-first)
         if pending is not None:
             receipt = motion.waypoint_receipt(pending, cut=True)
             current = np.array(receipt["command"])

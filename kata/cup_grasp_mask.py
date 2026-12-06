@@ -4,7 +4,11 @@ import numpy as np
 
 def cup_masks(detector, jpegs, hand):
     images = [detector.camera.decode(jpeg, hand) for jpeg in jpegs]
-    results = detector.model.predict(images, imgsz=320, device=0, half=True, conf=.25,
+    return rectified_cup_masks(detector.model, images)
+
+
+def rectified_cup_masks(model, images):
+    results = model.predict(images, imgsz=320, device=0, half=True, conf=.25,
                                      retina_masks=True, rect=False, verbose=False)
     masks = np.zeros((len(images), 224, 392), dtype=bool)
     for i, result in enumerate(results):

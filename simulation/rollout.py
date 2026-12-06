@@ -1,0 +1,312 @@
+"""Run one taught approach and its closed-loop grasp policy in MuJoCo."""
+
+import argparse
+from collections import deque
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+import cv2
+import mujoco
+import numpy as np
+import torch
+
+from kata import taught
+from kata.grasp_geometry import GraspConvergence, grasp_window
+from kata.trajectory.grasp_path import grasp_waypoint, root_path
+from kata.trajectory.taught_replay import rejoin_section
+from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
+from policies.reference_replay.pinocchio_ik import IKError, TablePinocchioIK
+from tools.reference_ee_kinematics import EE_LINKS, model_contract
+
+from .policy import InvalidPrediction, Policy
+from .scene import LIBRARY, TOOLS, build
+from .video import Movie, Views
+
+
+class Physics:
+    def __init__(self, model, start):
+        self.model = model
+        self.data = mujoco.MjData(model)
+        aliases, signs = model_contract()
+        names = [aliases[n] for n in KAINA_POLICY_JOINT_NAMES]
+        self.signs = np.array([signs.get(n, 1) for n in KAINA_POLICY_JOINT_NAMES])
+        self.qpos = np.array([model.joint(n).qposadr.item() for n in names])
+        self.actuators = [model.actuator(n).id for n in names]
+        self.data.qpos[self.qpos] = self.signs * start
+        self.data.ctrl[self.actuators] = self.signs * start
+        self.command = start.copy()
+        mujoco.mj_forward(model, self.data)
+
+    def joints(self):
+        return self.data.qpos[self.qpos] * self.signs
+
+    def palm(self, side):
+        body = self.data.body(EE_LINKS[side])
+        pose = np.eye(4)
+        pose[:3, :3], pose[:3, 3] = body.xmat.reshape(3, 3), body.xpos
+        return pose
+
+    def advance(self, target, side):
+        # Five 50 Hz commands per 100 ms policy period, each with ten 2 ms physics steps.
+        start = self.command
+        samples = []
+        for n in range(1, 6):
+            self.data.ctrl[self.actuators] = self.signs * (start + (target - start) * n / 5)
+            mujoco.mj_step(self.model, self.data, nstep=10)
+            mujoco.mj_forward(self.model, self.data)
+            samples.append((self.stamp(), self.palm(side)[:3, 3].copy()))
+        self.command = target.copy()
+        return samples
+
+    def stamp(self):
+        return round(self.data.time * 1e9)
+
+    def contacts(self, target, side):
+        body = self.model.body(target).id
+        palm = self.model.body(EE_LINKS[side]).id
+        count = 0
+        for contact in self.data.contact:
+            bodies = self.model.geom_bodyid[contact.geom]
+            if body not in bodies:
+                continue
+            other = int(bodies[1] if bodies[0] == body else bodies[0])
+            while other and other != palm:
+                other = int(self.model.body_parentid[other])
+            count += int(other == palm)
+        return count
+
+
+def rollout(args):
+    config = json.loads((LIBRARY / "profiles/sadocomplete.json").read_text())
+    spec = grasp_window(config, args.target)
+    commands = taught.asset(config, "trajectory.npz")["commands"]
+    first = spec["start_frame"]
+    start = max(0, first - 24)
+    side = ("right", "left").index(spec["side"])
+    ident = TOOLS[args.target]
+    wrist = json.loads(Path(__file__).with_name("wrist_mounts.json").read_text())
+    model, scene = build(config, start, args.target, np.array([args.dx, args.dy, 0.0]), wrist)
+    sim = Physics(model, commands[start])
+    solver = TablePinocchioIK(np.eye(4), config["ik"])
+    for h in (0, 1):
+        np.testing.assert_allclose(sim.palm(h), solver.forward(sim.joints())[h], atol=2e-5)
+    policy = Policy(config, args.target, args.mask)
+    output = Path("/output") / (
+        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + "-" + args.target + "-" + args.mask
+    )
+    output.mkdir(parents=True)
+    print("Simulation output:", output, flush=True)
+    views = Views(model, sim.data, ident, spec["side"])
+    movie = Movie(output / "rollout.mp4", config["reference"]["fps"])
+    gate = GraspConvergence(config["grasp_control"], spec["grasp_xyz_m"], config["reference"]["fps"])
+    pair = deque(maxlen=2)
+    log = []
+    inputs = []
+    misses = predictions = touched_frames = 0
+    started_z = float(sim.data.body(ident).xpos[2])
+    peak_z = started_z
+    status = "step_limit"
+    last_image = None
+
+    def capture(phase, path=None, mask=None, rgb=None):
+        nonlocal last_image, peak_z, touched_frames
+        palm = sim.palm(side)
+        xyz = sim.data.body(ident).xpos.copy()
+        contacts = sim.contacts(ident, side)
+        touched_frames += int(contacts > 0)
+        peak_z = max(peak_z, float(xyz[2]))
+        distance = float(np.linalg.norm(palm[:3, 3] - spec["grasp_xyz_m"]))
+        if rgb is None:
+            rgb, _ = views.wrist_images(False)
+        info = [
+            phase,
+            f"Time   {sim.data.time:.1f} s",
+            f"Taught grasp   {distance*1000:.1f} mm",
+            f"Predictions   {predictions}",
+            f"Mask   {args.mask}",
+            f"Object contacts   {contacts}",
+        ]
+        last_image = views.draw(palm[:3, 3], path, rgb, mask, args.target.upper(), info)
+        movie.frame(last_image)
+        if not log:
+            cv2.imwrite(str(output / "scene.jpg"), cv2.cvtColor(last_image, cv2.COLOR_RGB2BGR))
+        entry = dict(
+            time_s=round(sim.data.time, 5),
+            phase=phase,
+            palm_xyz_m=palm[:3, 3].tolist(),
+            object_xyz_m=xyz.tolist(),
+            object_quat_wxyz=sim.data.body(ident).xquat.tolist(),
+            distance_to_taught_grasp_m=distance,
+            hand_object_contacts=contacts,
+        )
+        log.append(entry)
+        return entry
+
+    def observe():
+        rgb, visible = views.wrist_images(True)
+        mask = policy.mask(rgb) if args.mask == "rgb" else visible
+        pose = sim.palm(side)
+        pair.append((sim.stamp(), mask, pose))
+        union = np.count_nonzero(mask | visible)
+        diagnostics = {"visible_pixels": int(visible.sum()), "mask_pixels": int(mask.sum())}
+        if args.mask == "rgb" and union:
+            diagnostics["mask_iou"] = float(np.count_nonzero(mask & visible) / union)
+        return rgb, mask, diagnostics
+
+    try:
+        for frame in range(start, first):
+            if frame == first - 1:
+                rgb, mask, _ = observe()
+                capture("REFERENCE", mask=mask, rgb=rgb)
+            else:
+                capture("REFERENCE")
+            sim.advance(commands[frame + 1], side)
+        # A recording that starts inside the entry radius still needs two real simulated observations.
+        if not pair:
+            observe()
+            sim.advance(sim.command, side)
+        entry_offset = solver.forward(sim.command)[side] @ np.linalg.inv(sim.palm(side))
+        for tick in range(args.steps):
+            rgb, mask, diagnostics = observe()
+            if not mask.any():
+                misses += 1
+                row = capture("TARGET NOT DETECTED", mask=mask, rgb=rgb)
+                row.update(diagnostics, attempt=misses)
+                if misses >= config["detection_attempts"]:
+                    status = "target_not_detected"
+                    break
+                sim.advance(sim.command, side)
+                continue
+            misses = 0
+            try:
+                predicted = policy.predict(pair)
+            except InvalidPrediction as exc:
+                row = capture("INVALID PREDICTION", mask=mask, rgb=rgb)
+                row["error"] = str(exc)
+                status = "invalid_prediction"
+                break
+            inputs.append(
+                (
+                    np.array([r[0] for r in pair]),
+                    np.packbits([r[1] for r in pair], axis=-1),
+                    np.stack([r[2] for r in pair]),
+                    predicted.copy(),
+                )
+            )
+            predictions += 1
+            goals = root_path(pair[-1][2], predicted)
+            check = gate.update(sim.stamp(), sim.palm(side)[:3, 3], predicted[0])
+            row = capture("AI REFINEMENT", path=goals[:, :3, 3], mask=mask, rgb=rgb)
+            row.update(
+                prediction_local=predicted.tolist(),
+                prediction_xyz_m=goals[:, :3, 3].tolist(),
+                **diagnostics,
+                convergence=check,
+                observation_ns=[r[0] for r in pair],
+            )
+            if predictions == 1:
+                cv2.imwrite(str(output / "prediction.jpg"), cv2.cvtColor(last_image, cv2.COLOR_RGB2BGR))
+            if check["converged"]:
+                status = "converged"
+                break
+            reference = commands[min(first + predictions, spec["preclosure_frame"])]
+            try:
+                command, goal = grasp_waypoint(
+                    solver,
+                    reference,
+                    sim.command,
+                    side,
+                    pair[-1][2],
+                    predicted,
+                    cup=config["cup_pick"] if spec["policy"] == "cup_path" else None,
+                    entry_offset=entry_offset,
+                    tick=predictions - 1,
+                )
+            except IKError as exc:
+                row["error"] = str(exc)
+                status = "ik_error"
+                break
+            row["applied_goal_xyz_m"] = goal[:3, 3].tolist()
+            for stamp, xyz in sim.advance(command, side)[:-1]:
+                gate.observe(stamp, xyz)
+        if status == "converged":
+            frame = spec["grasp_frame"]
+            blend = config["rejoin_frames"]
+            section = rejoin_section(commands[frame : frame + blend + 15], sim.command, blend)
+            for ref in section[1:]:
+                sim.advance(ref, side)
+                capture("REFERENCE AFTER CONVERGENCE")
+        final_labels = {
+            "converged": "CONVERGED",
+            "step_limit": "STOP: STEP LIMIT",
+            "ik_error": "STOP: IK ERROR",
+            "invalid_prediction": "STOP: INVALID PREDICTION",
+            "target_not_detected": "STOP: NO DETECTION",
+        }
+        capture(final_labels[status])
+        for _ in range(9):
+            movie.frame(last_image)
+    finally:
+        movie.close()
+        views.close()
+    summary = dict(
+        status=status,
+        target=args.target,
+        side=spec["side"],
+        mask_source=args.mask,
+        seed=156,
+        offset_xy_m=[args.dx, args.dy],
+        reference_entry_frame=first,
+        reference_start_frame=start,
+        grasp_xyz_m=spec["grasp_xyz_m"],
+        predictions=predictions,
+        sim_seconds=round(sim.data.time, 3),
+        step_limit=args.steps,
+        entry_distance_m=next(r["distance_to_taught_grasp_m"] for r in log if r["phase"] != "REFERENCE"),
+        final_distance_m=log[-1]["distance_to_taught_grasp_m"],
+        hand_contact_frames=touched_frames,
+        max_object_rise_m=peak_z - started_z,
+        grasp_success="not_scored",
+        model_sha256=spec["checkpoint_sha256"],
+        encoder_sha256=config["encoder_sha256"],
+        mask_sha256=spec["mask_sha256"] if args.mask == "rgb" else None,
+        mujoco=mujoco.__version__,
+        wrist_mount=wrist[spec["side"]],
+        **scene,
+    )
+    ious = [r["mask_iou"] for r in log if "mask_iou" in r]
+    if ious:
+        summary["median_mask_iou"] = float(np.median(ious))
+    if inputs:
+        stamps, masks, palms, predicted = map(np.stack, zip(*inputs))
+        np.savez_compressed(
+            output / "predictions.npz", stamps=stamps, masks=masks, palms=palms, predicted_local=predicted
+        )
+    with (output / "steps.jsonl").open("w") as out:
+        for row in log:
+            out.write(json.dumps(row, allow_nan=False) + "\n")
+    marker = output / "summary.json.tmp"
+    marker.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    marker.replace(output / "summary.json")
+    print(json.dumps(summary, ensure_ascii=False), flush=True)
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=TOOLS, default="kettle")
+    parser.add_argument("--mask", choices=("rgb", "sim"), default="rgb")
+    parser.add_argument("--dx", type=float, default=0.0)
+    parser.add_argument("--dy", type=float, default=0.0)
+    parser.add_argument("--steps", type=int, default=60)
+    args = parser.parse_args()
+    if args.steps < 1 or not np.isfinite([args.dx, args.dy]).all():
+        parser.error("Expected a positive step count and finite metre offsets")
+    cv2.setNumThreads(1)
+    torch.set_num_threads(2)
+    rollout(args)
+
+
+if __name__ == "__main__":
+    main()

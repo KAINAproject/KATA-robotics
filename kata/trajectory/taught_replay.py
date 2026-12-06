@@ -64,6 +64,15 @@ def start_command(job, frame):
     return np.asarray(receipt["command"], dtype=float)
 
 
+def rejoin_section(commands, last_command, frames):
+    section = commands.copy()
+    count = min(len(section), frames+1)
+    t = np.linspace(0, 1, count)
+    section[:count] += (1-t*t*(3-2*t))[:, None] * (last_command-section[0])
+    section[0] = last_command
+    return section
+
+
 def replay(job, config, stop):
     _, commands, times, _ = load(job, config)
     args = job["args"]
@@ -79,12 +88,7 @@ def replay(job, config, stop):
         last = grasps[args["until"]]["start_frame"] if "until" in args else len(times)-1
         if first >= last or any(first < s["end_frame"] and s["start_frame"] < last for s in grasps.values()):
             raise ValueError("A reference section cannot replay a DP interval")
-    section = commands[first:last+1].copy()
-    q = start_command(job, first)
-    count = min(len(section), config["rejoin_frames"]+1)
-    t = np.linspace(0, 1, count)
-    section[:count] += (1-t*t*(3-2*t))[:, None] * (q-section[0])
-    section[0] = q
+    section = rejoin_section(commands[first:last+1], start_command(job, first), config["rejoin_frames"])
     motion = RemoteMotion.for_skill(job, stop)
     motion.segment("taught_reference", section, times[first:last+1], first_frame=first)
     return boundary_result(job, motion, first, last, "last_motion")

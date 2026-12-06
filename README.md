@@ -43,6 +43,24 @@ make live
 
 実機で使うときは、4台のカメラをKATAが取得でき、制御PCの指令入力を使う送信元がKATAだけであることを確認する。推論・初期位置移動は同時に1件、教示録画は独立して1件受け付ける。旧環境のプロセスと排他制御を共有しない。
 
+## MuJoCoで把持モデルを試す
+
+JetsonのKATAで、通し教示 `sadoCompletev0.1` エピソード6の把持区間を再現できます。実行には、KATAのビルド済み `kata-wrist-dp:v3`、教示・参照資産、学習済み重みを使います。専用のDockerコンテナは `network_mode: none` で動作します。
+
+```bash
+cd ~/KATA
+make mujoco                              # 左手のやかん、教示の配置、RGB物体認識
+make mujoco TARGET=kettle DX=0.03        # やかんを前方に3 cm移動
+make mujoco TARGET=right-cup MASK=sim    # 茶碗の可視画素を把持DPに入力
+make mujoco-view                         # Tailscaleの動画プレーヤーを起動
+```
+
+`TARGET` は `kettle`、`chakin`、`right-cup`、`left-cup` に対応します。`DX` と `DY` は対象物の初期位置に加えるメートル単位の変位で、ロボット前方と左方が正です。教示の把持位置は元の座標を使います。
+
+基準の机と教示で位置を観測した茶道具のGLBを配置し、MuJoCoが接触と物体姿勢を更新します。仮想手首カメラの画像と関節フィードバックから公開済みのDPが10点を予測し、実機スキルと共通のPinocchio IKで先頭1点を指令します。補正の開始・収束には同じ10 cm・5 mmの条件を使います。`MASK=rgb` は学習済みの画像認識を通し、3回続けて未検出になると停止します。`MASK=sim` はMuJoCoで実際に見えている対象の画素を入力し、認識の影響を切り分けます。
+
+`runs/mujoco/<実行>/` に動画、終了理由・接触の記録、推論時のマスク・掌姿勢・10点予測を保存します。動画では水色が実際の仮想掌、橙が予測、黄色が先頭点です。既定の試行上限は補正60周期（6秒）で、`STEPS` で変更できます。手首カメラの取り付けは教示の物体中心とシルエットからの近似で、392×224画像での中心投影誤差の中央値は右28 px・左36 pxです。道具の質量と接触形状も近似し、茶巾は剛体として扱います。
+
 ## Foxglove で推論と録画を操作する
 
 Jetson の Foxglove WebSocket は `ws://100.123.82.89:18992`。Foxglove に KATA Operator 拡張をインストールし、`foxglove/operator-layout.json` をインポートすると推論と録画をタブで切り替えられる。接続先ポートは `KATA_FOXGLOVE_PORT` で変更できる。[拡張と操作方法](foxglove/README.md)

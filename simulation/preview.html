@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MuJoCo 把持シミュレーション · KATA</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#11181b;color:#edeee9}*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:clamp(16px,4vw,48px)}
+h1{font-size:clamp(23px,3.4vw,39px);font-weight:650;letter-spacing:-.035em;margin:0 0 24px}label{display:block;font-size:13px;color:#b8c6bd;margin-bottom:6px}
+select{font:inherit;max-width:100%;padding:9px 12px;background:#202c2e;border:1px solid #526460;color:inherit;border-radius:5px}video{width:100%;aspect-ratio:2;display:block;background:#0a1011;margin:18px 0 0}
+dl{display:flex;flex-wrap:wrap;gap:14px 40px;border-bottom:1px solid #344446;padding:0 0 17px}dt{color:#adbbb5;font-size:12px}dd{margin:4px 0 0;font-variant-numeric:tabular-nums;font-weight:600}a{color:#a6d9c3;text-underline-offset:4px;margin-right:18px}
+</style>
+<main><h1>MuJoCo 把持シミュレーション</h1><label for="run">動作と初期配置</label><select id="run"></select>
+<p id="state" role="status"></p><section id="detail" hidden><video controls muted autoplay loop playsinline aria-label="ロボットと手首カメラ"></video>
+<dl><div><dt>終了理由</dt><dd id="result"></dd></div><div><dt>予測回数</dt><dd id="count"></dd></div><div><dt>終了時の掌と教示把持位置の距離</dt><dd id="distance"></dd></div><div id="agreement" hidden><dt>認識と可視領域の重なり（IoU中央値）</dt><dd id="iou"></dd></div></dl>
+<a id="movie">MP4を開く</a><a id="report">実行記録</a></section></main>
+<script>
+const id = name => document.getElementById(name);
+const titles = {'right-cup':'右手で茶碗を掴む','left-cup':'左手で茶碗を掴む',kettle:'左手でやかんを掴む',chakin:'右手で茶巾を掴む'};
+const states = {converged:'掌が収束',step_limit:'試行時間の上限',target_not_detected:'対象を3回未検出',ik_error:'IKで停止',invalid_prediction:'無効な予測で停止'};
+const mask = {rgb:'RGB物体認識',sim:'MuJoCoの可視マスク'};
+function label(r){
+  const [x,y] = r.offset_xy_m.map(v=>Math.round(v*1000));
+  const mm = n => n>0?'+'+n:n;
+  return [titles[r.target],mask[r.mask_source],x||y?'X '+mm(x)+' / Y '+mm(y)+' mm':'教示の配置'].join('　·　');
+}
+async function load(){
+ const response = await fetch('/runs.json');
+ if(!response.ok) throw Error();
+ const runs=await response.json(), select=id('run'), video=document.querySelector('video');
+ if(!runs.length){id('state').textContent='完了した実行はまだありません。';select.disabled=true;return;}
+ const requested=new URLSearchParams(location.search).get('run'), seen=new Set();
+ const choices=runs.filter(r=>{const key=label(r), keep=!seen.has(key)||r.id===requested;seen.add(key);return keep;});
+ for(const r of choices) select.add(new Option(label(r),r.id));
+ const initial=choices.find(r=>r.id===requested)??choices.find(r=>r.target==='kettle' && r.mask_source==='rgb' && r.offset_xy_m.every(n=>n===0))??choices[0];
+ select.value=initial.id;
+ function display(){
+  const r=choices.find(r=>r.id===select.value), dir='/'+encodeURIComponent(r.id)+'/';
+  video.poster=dir+'scene.jpg';video.src=dir+'rollout.mp4';
+  id('result').textContent=states[r.status]??r.status;id('count').textContent=r.predictions+' 回';
+  id('distance').textContent=(r.final_distance_m*1000).toFixed(1)+' mm';
+  id('agreement').hidden=r.mask_iou==null;
+  if(r.mask_iou!=null) id('iou').textContent=(r.mask_iou*100).toFixed(1)+'%';
+  id('movie').href=video.src;id('report').href=dir+'summary.json';id('detail').hidden=false;
+  const url=new URL(location.href);url.searchParams.set('run',r.id);history.replaceState(null,'',url);
+ }
+ select.addEventListener('change',display);display();
+}
+load().catch(()=>{id('state').textContent='実行記録を読み込めませんでした。';});
+</script></html>

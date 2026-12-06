@@ -1,0 +1,21 @@
+name: kata-mujoco
+services:
+  sim:
+    image: kata-mujoco:v1
+    build: {context: ., dockerfile: docker/mujoco.Dockerfile}
+    pull_policy: never
+    runtime: nvidia
+    network_mode: none
+    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    environment:
+      MUJOCO_GL: "${MUJOCO_GL:-egl}"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics
+    volumes:
+      - ./library:/kata/library:ro
+      - ./assets/sadocomplete:/sadocomplete:ro
+      - ./assets/reference:/reference:ro
+      - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
+      - ./assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro
+      - ./foxglove/models:/models:ro
+      - ./foxglove/src/assets/robotAsset.ts:/robotAsset.ts:ro
+      - ./runs/mujoco:/output
