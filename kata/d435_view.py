@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import fcntl
 import json
 import mmap
+from pathlib import Path
 import time
 
 import cv2
@@ -24,9 +25,21 @@ class CameraSlot:
     jpeg_offset: int
     jpeg_size: int
     calibration: dict
+    depth_offset: int
+    depth_size: int
+    depth_stride: int
+    depth_scale: float
 
     def jpeg(self):
         return self.buffer[self.jpeg_offset:self.jpeg_offset + self.jpeg_size]
+
+    def depth_frame(self):
+        if (self.depth_stride < self.width * 2 or self.depth_size < self.depth_stride * self.height
+                or self.depth_scale <= 0 or self.calibration.get("recorded_depth_alignment") != "color"):
+            return None
+        return dict(calibration=self.calibration, width=self.width, height=self.height,
+                    depth_stride=self.depth_stride, depth_scale=self.depth_scale,
+                    depth_z16=self.buffer[self.depth_offset:self.depth_offset + self.depth_size])
 
 
 @contextmanager
@@ -62,12 +75,28 @@ def latest_rgbd_slot(path, *, nonblocking=False):
             if not isinstance(calibration, dict):
                 raise ValueError("RGB-Dカメラの校正形式が一致しません")
             yield CameraSlot(buf, (session, sequence), stamp, mono, width, height, count, offset,
-                             rgb_offset, jpeg_size, calibration)
+                             rgb_offset, jpeg_size, calibration, rgb_offset + max_rgb, depth_size, row[12], row[13])
 
 
-def read_d435(path, previous=None, request=None):
+def live_rgbd_image(cameras, camera, previous):
+    with latest_rgbd_slot(Path("/dev/shm") / cameras[camera], nonblocking=True) as slot:
+        if (slot.key == previous or slot.calibration.get("kata_replay")
+                or not 0 <= time.monotonic_ns() - slot.mono <= cameras["max_age_ms"] * 10**6):
+            return None
+        expected_frame = camera + "_color_optical_frame"
+        frame_id = slot.calibration.get("point_cloud_frame", expected_frame)
+        if frame_id != expected_frame:
+            raise ValueError(f"Unexpected {camera} optical frame {frame_id}")
+        jpeg = slot.jpeg()
+        if slot.stamp <= 0 or not jpeg.startswith(b"\xff\xd8"):
+            raise ValueError(f"Missing {camera} JPEG or capture timestamp")
+        return slot.key, slot.stamp, frame_id, jpeg
+
+
+def read_d435(path, previous=None, request=None, *, with_depth=False):
     with latest_rgbd_slot(path) as slot:
-        if slot.point_count != slot.width * slot.height:
+        organized = slot.point_count == slot.width * slot.height
+        if not organized and not with_depth:
             raise ValueError("D435のXYZ点群とカラー画像のサイズが一致しません")
         replay = slot.calibration.get("kata_replay")
         if request is not None:
@@ -83,9 +112,20 @@ def read_d435(path, previous=None, request=None):
         if slot.key == previous:
             return slot.key, None
         stride = max(1, slot.width // 160)
-        optical = np.ndarray((slot.height, slot.width, 3), "<f4", slot.buffer, slot.xyz_offset)[::stride, ::stride].copy()
+        depth_frame = slot.depth_frame() if with_depth else None
+        if organized:
+            optical = np.ndarray((slot.height, slot.width, 3), "<f4", slot.buffer, slot.xyz_offset)[::stride, ::stride].copy()
+        elif depth_frame is None:
+            raise ValueError("D435の整列した深度を待っています")
         jpeg = slot.jpeg()
+    if not organized:
+        from kaina_policy.foreground_pointcloud import depth_rays
+        depth = np.ndarray((slot.height, slot.width), "<u2", depth_frame["depth_z16"], strides=(slot.depth_stride, 2))
+        optical = depth_rays(slot.calibration, stride=stride) * (depth[::stride, ::stride, None] * slot.depth_scale)
     color = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
     if color is None or color.shape[:2] != (slot.height, slot.width):
         raise ValueError("D435点群に対応するカラー画像を取得できません")
-    return slot.key, (slot.stamp, slot.mono, color[::stride, ::stride], optical)
+    if depth_frame is not None:
+        depth_frame["color_bgr"] = color
+    sample = (slot.stamp, slot.mono, color[::stride, ::stride], optical)
+    return slot.key, (*sample, depth_frame) if with_depth else sample

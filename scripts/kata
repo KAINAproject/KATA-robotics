@@ -16,17 +16,44 @@ case "$command" in
   build) exec "${base[@]}" build "$@" ;;
   dry-run|live)
     mkdir -p runs
-    if [[ "$command" == live ]]; then stack=("${live[@]}"); else stack=("${base[@]}"); fi
+    stack=("${base[@]}")
+    if [[ "$command" == live ]]; then
+      stack=("${live[@]}")
+      if command -v lsusb >/dev/null && lsusb -d 2bc5: >/dev/null; then
+        stack+=(--profile gemini)
+      fi
+    fi
+    # Only publish the operator UI on an explicitly configured local address.
+    lan_file="${XDG_CONFIG_HOME:-$HOME/.config}/kata/web-lan-ip"
+    lan_ip=""
+    if [[ -s "$lan_file" ]]; then
+      address="$(<"$lan_file")"
+      if [[ "$address" != "$KATA_WEB_IP" ]]; then
+        if ip -4 -o addr show scope global | awk '{split($4,a,"/"); print a[1]}' | grep -Fxq -- "$address" && [[ "$address" =~ ^[0-9.]+$ ]]; then
+          export KATA_WEB_LAN_IP="$address"
+          lan_ip="$address"
+          stack+=(-f compose.web-lan.yaml)
+        else
+          echo "LAN IP $address が見つからないため、LAN公開をスキップします" >&2
+        fi
+      fi
+    fi
     "${stack[@]}" up -d --build --remove-orphans --wait "$@"
+    if [[ -n "$lan_ip" ]]; then
+      echo "KATA LAN · http://$lan_ip:$KATA_WEB_PORT/"
+    fi
     echo "KATA $command · http://$KATA_WEB_IP:$KATA_WEB_PORT/"
+    if [[ "$command" == live ]]; then
+      echo "教示録画 · http://$KATA_WEB_IP:$KATA_WEB_PORT/#recording"
+    fi
     echo "Foxglove WebSocket · ws://$KATA_WEB_IP:$KATA_FOXGLOVE_PORT"
     ;;
   live-home|live-start|live-stop|live-status)
     # Both requests go to the same Executor, even if the Compose project is switching modes.
     exec "${base[@]}" exec -T executor python - "${command#live-}" "${TASK:-sadocomplete}" < kata/live_control.py
     ;;
-  down) exec "${live[@]}" down ;;
-  logs) exec "${live[@]}" logs "$@" ;;
-  status) exec "${live[@]}" ps -a ;;
-  *) echo 'Usage: scripts/kata {build|dry-run|live|live-home|live-start|live-stop|live-status|down|logs|status}' >&2; exit 2 ;;
+  stop|logs) exec "${live[@]}" --profile gemini "$command" "$@" ;;
+  down) exec "${live[@]}" --profile gemini down ;;
+  status) exec "${live[@]}" --profile gemini ps -a ;;
+  *) echo 'Usage: scripts/kata {build|dry-run|live|live-home|live-start|live-stop|live-status|stop|down|logs|status}' >&2; exit 2 ;;
 esac

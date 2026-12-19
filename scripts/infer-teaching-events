@@ -6,7 +6,9 @@ import csv
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
+import signal
 import sys
 from time import monotonic
 from urllib.parse import urlsplit
@@ -14,6 +16,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kata.hand_events import finger_changes, hold_windows, geometry
+from kata.skill_trace import QwenTrace
 
 SYSTEM = """Inspect one recorded bimanual tea demonstration. Return a chronological JSON annotation
 based on what the robot's hands and the objects actually do. There is no prescribed script or count."""
@@ -128,7 +131,7 @@ Use null destination for a grasp and name a physical destination for a place, po
 Keep evidence short. Skip motions by the other hand or a human. Do not infer water flow from tilt alone."""
 
 
-def submit(args, dest, prompt, image_dir, files, hashes, schema):
+def submit(args, dest, prompt, image_dir, files, hashes, schema, purpose):
     dest.mkdir(parents=True, exist_ok=True)
     image_hashes = {f:hashes[f] for f in files}
     options = dict(temperature=0, seed=42, num_predict=20480, num_ctx=49152)
@@ -155,7 +158,7 @@ def submit(args, dest, prompt, image_dir, files, hashes, schema):
             raise ValueError(f"Image differs from observation manifest: {name}")
         encoded.append(base64.b64encode(image).decode())
     save(dest/"request.json", spec)
-    body = dict(model=args.model, think=True, stream=True, format=schema, options=options, keep_alive="30m",
+    body = dict(model=args.model, think=True, stream=True, format=schema, options=options, keep_alive=-1,
                 messages=[dict(role="system", content=SYSTEM), dict(role="user", content=prompt, images=encoded)])
     request = Request(args.endpoint.rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
                       headers={"Content-Type":"application/json"})
@@ -163,24 +166,25 @@ def submit(args, dest, prompt, image_dir, files, hashes, schema):
     content = []
     thinking_used = False
     final = {}
-    with urlopen(request, timeout=2400) as stream:
-        for line in stream:
-            event = json.loads(line)
-            if "error" in event:
-                raise RuntimeError(event["error"])
-            message = event.get("message", {})
-            thinking_used |= bool(message.get("thinking"))
-            content.append(message.get("content",""))
-            if event.get("done"):
-                final = event
-    answer = "".join(content)
-    stats = {k:final.get(k) for k in ("done_reason","prompt_eval_count","eval_count")}
-    save(dest/"run.json", dict(**stats, request_sha256=request_id, thinking_used=thinking_used,
-                               elapsed_s=round(monotonic()-start, 2)))
-    (dest/"answer.txt").write_text(answer)
-    if final.get("done_reason") != "stop":
-        raise RuntimeError("Incomplete model answer in " + str(dest))
-    result = json.loads(answer)
+    with args.trace.call(args.task_label + purpose):
+        with urlopen(request, timeout=2400) as stream:
+            for line in stream:
+                event = json.loads(line)
+                if "error" in event:
+                    raise RuntimeError(event["error"])
+                message = event.get("message", {})
+                thinking_used |= bool(message.get("thinking"))
+                content.append(message.get("content",""))
+                if event.get("done"):
+                    final = event
+        answer = "".join(content)
+        stats = {k:final.get(k) for k in ("done_reason","prompt_eval_count","eval_count")}
+        save(dest/"run.json", dict(**stats, request_sha256=request_id, thinking_used=thinking_used,
+                                   elapsed_s=round(monotonic()-start, 2)))
+        (dest/"answer.txt").write_text(answer)
+        if final.get("done_reason") != "stop":
+            raise RuntimeError("Incomplete model answer in " + str(dest))
+        result = json.loads(answer)
     save(reply, result)
     return result
 
@@ -319,7 +323,8 @@ def infer(args):
     save(args.out/"finger-changes.json", hints)
     if args.mode == "whole":
         hashes = data["image_sha256"]
-        result = submit(args, args.out/"whole", prompt, args.evidence/"images", sorted(hashes), hashes, SCHEMA)
+        result = submit(args, args.out/"whole", prompt, args.evidence/"images", sorted(hashes), hashes, SCHEMA,
+                        "の教示映像全体から両手の所作と順序を読み取る")
     elif args.mode == "tilts":
         frames = list(zip(data.get("view_s", data["image_s"]), sorted(data["view_sha256"]), strict=True))
         result = {"actions":[], "tilt_reviews":[]}
@@ -331,7 +336,9 @@ def infer(args):
                 local_prompt += "\n" + context
                 dest = args.out/f"hold-{group['candidate']:02}-tilt-{n}"
                 print(dest.name, tilt["peak_s"], "s", flush=True)
-                answer = submit(args, dest, local_prompt, args.evidence/"views", files, data["view_sha256"], TILT_SCHEMA)
+                hand = "右手" if group["hand"] == "right" else "左手"
+                purpose = f"の教示映像（{tilt['peak_s']:g}秒）で{hand}の器の傾きと注ぎ先を確認する"
+                answer = submit(args, dest, local_prompt, args.evidence/"views", files, data["view_sha256"], TILT_SCHEMA, purpose)
                 review = vessel_review(answer)
                 result["tilt_reviews"].append(dict(candidate=group["candidate"], tilt=tilt, **review))
                 if review["assessment"] in {"pour","discard"}:
@@ -356,8 +363,10 @@ def infer(args):
             local_prompt, _ = table_inputs(data, args.evidence, palm_up, group["window"])
             info = json.dumps(group, separators=(",", ":"))
             local_prompt += "\n" + HOLD_PROMPT + "\nCandidate from joint observations: " + info
+            hand = "右手" if group["hand"] == "right" else "左手"
+            purpose = f"の教示映像（{lo:g}〜{hi:g}秒）で{hand}が何を掴み、どこで離したかを確認する"
             response = submit(args, args.out/f"hold-{i:02}", local_prompt, args.evidence/"views",
-                              files, hashes, HOLD_SCHEMA)
+                              files, hashes, HOLD_SCHEMA, purpose)
             actions = []
             if response["on_close"] is not None:
                 actions.append(dict(response["on_close"], action="grasp", liquid_visible=None))
@@ -380,4 +389,16 @@ if __name__ == "__main__":
     parser.add_argument("--endpoint", default="http://127.0.0.1:11434")
     parser.add_argument("--model", default="qwen4:35b-a3b-q4_K_M")
     parser.add_argument("--mode", choices=("holds", "tilts", "whole"), default="holds")
-    infer(parser.parse_args())
+    parser.add_argument("--skill-log", type=Path, help="skill call history for the owning plan")
+    parser.add_argument("--task-label", help="task name shown with the request in Foxglove")
+    args = parser.parse_args()
+    default_runs = Path("/runs") if Path("/runs").is_dir() else Path(__file__).resolve().parents[1]/"runs"
+    runs = Path(os.environ.get("KATA_RUNS") or os.environ.get("KATA_RUNS_DIR") or default_runs)
+    args.trace = QwenTrace(args.skill_log) if args.skill_log else QwenTrace.background(runs)
+    args.task_label = args.task_label or f"「{args.evidence.name}」"
+
+    def cancel(*_):
+        raise InterruptedError("教示の理解を停止しました")
+
+    signal.signal(signal.SIGTERM, cancel)
+    infer(args)

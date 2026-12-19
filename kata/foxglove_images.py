@@ -1,4 +1,5 @@
-"""Publish the cameras' original JPEGs to standard Foxglove Image panels."""
+"""Publish camera JPEGs and DP input masks to standard Foxglove Image panels."""
+import base64
 from bisect import bisect_left
 import json
 import logging
@@ -6,13 +7,16 @@ from pathlib import Path
 from threading import Event
 import time
 from zipfile import BadZipFile, ZipFile
+import zlib
 
+import cv2
 from foxglove.channels import CompressedImageChannel
 from foxglove.messages import CompressedImage, Timestamp
 from foxglove.websocket import ServerListener
+import numpy as np
 
-from .camera_topics import RGB_TOPICS, WRISTS
-from .d435_view import latest_rgbd_slot
+from .camera_topics import D435_CUP_MASK_TOPIC, DP_MASK_TOPIC, RGB_TOPICS, WRISTS
+from .d435_view import live_rgbd_image
 from .observations import recent_wrist_frames
 
 
@@ -66,22 +70,58 @@ def live_image(cameras, camera, previous):
             return key, frame["timestamp_ns"], frame["frame_id"], data
         return None
 
-    with latest_rgbd_slot(Path("/dev/shm") / cameras[camera], nonblocking=True) as slot:
-        if (slot.key == previous or slot.calibration.get("kata_replay")
-                or not 0 <= time.monotonic_ns() - slot.mono <= cameras["max_age_ms"] * 10**6):
-            return None
-        expected_frame = camera + "_color_optical_frame"
-        frame_id = slot.calibration.get("point_cloud_frame", expected_frame)
-        if frame_id != expected_frame:
-            raise ValueError(f"Unexpected {camera} optical frame {frame_id}")
-        return slot.key, slot.stamp, frame_id, slot.jpeg()
+    return live_rgbd_image(cameras, camera, previous)
+
+
+def render_dp_masks(packets):
+    height = max((packet["shape"][0] for packet in packets.values()), default=224)
+    width = max((packet["shape"][1] for packet in packets.values()), default=392)
+    if not 0 < height <= 512 or not 0 < width <= 512:
+        raise ValueError("Invalid DP mask image dimensions")
+    margin, header, gap = 78, 28, 6
+    image = np.full((header+2*height+gap, margin+2*width+gap, 3), 28, np.uint8)
+    for row, label in enumerate(("EARLIER", "LATEST")):
+        cv2.putText(image, label, (5, header+row*(height+gap)+20),
+                    cv2.FONT_HERSHEY_SIMPLEX, .45, (225, 225, 225), 1, cv2.LINE_AA)
+    for column, side in enumerate(WRISTS):
+        x = margin+column*(width+gap)
+        packet = packets.get(side)
+        title = "NO INPUT" if packet is None else f'{packet["target"]} (step {packet["step"]})'
+        cv2.putText(image, f"{side.upper()}  /  {title}", (x+4, 19),
+                    cv2.FONT_HERSHEY_SIMPLEX, .52, (225, 225, 225), 1, cv2.LINE_AA)
+        if packet is None:
+            continue
+        h, w = packet["shape"]
+        layers = packet["layers"]
+        if min(h, w) <= 0 or (h*w) % 8 or layers not in (1, 2) or len(packet["masks"]) != 2:
+            raise ValueError("Invalid DP mask history")
+        packed_size = layers*h*w//8
+        for row, encoded in enumerate(packet["masks"]):
+            decoder = zlib.decompressobj()
+            packed = decoder.decompress(base64.b64decode(encoded, validate=True), packed_size+1)
+            if len(packed) != packed_size or not decoder.eof or decoder.unused_data:
+                raise ValueError("Invalid packed DP mask")
+            pixels = np.unpackbits(np.frombuffer(packed, dtype=np.uint8)).reshape(layers, h, w)
+            y = header+row*(height+gap)
+            tile = image[y:y+h, x:x+w]
+            tile[:] = 0
+            if layers == 2:
+                tile[pixels[1] != 0] = (0, 165, 255)
+            tile[pixels[0] != 0] = 255
+    ok, png = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    if not ok:
+        raise ValueError("Cannot encode DP masks as PNG")
+    return png.tobytes()
 
 
 class OperatorImages(ServerListener):
-    def __init__(self, cameras, directory):
+    def __init__(self, cameras, directory, runs=Path("/runs")):
         self.cameras, self.directory = cameras, directory
+        self.runs = runs
         self.channels = {name: CompressedImageChannel(topic) for name, topic in RGB_TOPICS.items()}
-        self.refresh = {topic: Event() for topic in RGB_TOPICS.values()}
+        self.dp_masks = CompressedImageChannel(DP_MASK_TOPIC)
+        self.cup_mask = CompressedImageChannel(D435_CUP_MASK_TOPIC)
+        self.refresh = {topic: Event() for topic in (*RGB_TOPICS.values(), DP_MASK_TOPIC, D435_CUP_MASK_TOPIC)}
         self.cursor = self.source = self.recording = None
         self.last = {}
         self.errors = {}
@@ -100,6 +140,57 @@ class OperatorImages(ServerListener):
             self.recording.archive.close()
             self.recording = None
 
+    def poll_dp_masks(self, run_id):
+        if not self.dp_masks.has_sinks():
+            return
+        try:
+            sources = {}
+            if run_id:
+                for side in WRISTS:
+                    path = self.runs / run_id / f"operator-dp-masks-{side}.json"
+                    try:
+                        sources[side] = path, path.stat().st_mtime_ns
+                    except FileNotFoundError:
+                        pass
+            key = tuple((side, version) for side, (_, version) in sources.items())
+            refresh = self.refresh[DP_MASK_TOPIC]
+            if self.last.get("dp_masks") == key and not refresh.is_set():
+                return
+            packets = {side: json.loads(path.read_bytes()) for side, (path, _) in sources.items()}
+            sec, nsec = divmod(max((p["timestamp_ns"] for p in packets.values()), default=time.time_ns()), 10**9)
+            self.dp_masks.log(CompressedImage(timestamp=Timestamp(sec=sec, nsec=nsec),
+                                              frame_id="kata_wrist_dp_masks", format="png", data=render_dp_masks(packets)))
+            refresh.clear()
+            self.last["dp_masks"] = key
+            self.errors.pop("dp_masks", None)
+        except (OSError, ValueError, KeyError, TypeError, cv2.error, zlib.error) as exc:
+            if self.errors.get("dp_masks") != str(exc):
+                logging.warning("Foxglove DP masks: %s", exc)
+                self.errors["dp_masks"] = str(exc)
+
+    def poll_cup_mask(self, run_id):
+        if not run_id or not self.cup_mask.has_sinks():
+            return
+        refresh = self.refresh[D435_CUP_MASK_TOPIC]
+        path = self.runs / run_id / "operator-d435-cup-mask.json"
+        try:
+            version = path.stat().st_mtime_ns
+            if self.last.get("cup_mask") == version and not refresh.is_set():
+                return
+            packet = json.loads(path.read_bytes())
+            sec, nsec = divmod(int(packet["timestamp_ns"]), 10**9)
+            self.cup_mask.log(CompressedImage(timestamp=Timestamp(sec=sec, nsec=nsec), frame_id=packet["frame_id"],
+                                              format="png", data=base64.b64decode(packet["png"], validate=True)))
+            refresh.clear()
+            self.last["cup_mask"] = version
+            self.errors.pop("cup_mask", None)
+        except FileNotFoundError:
+            return
+        except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
+            if self.errors.get("cup_mask") != str(exc):
+                logging.warning("Foxglove D435 cup mask: %s", exc)
+                self.errors["cup_mask"] = str(exc)
+
     def poll(self):
         cursor = self.cursor
         if cursor is None:
@@ -110,6 +201,8 @@ class OperatorImages(ServerListener):
             self.source = (mode, task, run_id)
             self.last.clear()
             self.errors.clear()
+        self.poll_dp_masks(run_id)
+        self.poll_cup_mask(run_id)
         for camera, channel in self.channels.items():
             if not channel.has_sinks():
                 continue

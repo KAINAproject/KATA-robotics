@@ -4,8 +4,9 @@ set -euo pipefail
 kata=$(cd "$(dirname "$0")/.." && pwd)
 platform=${KAINA_PLATFORM:-"$kata/../kaina-policy-platform"}
 platform=$(realpath "$platform")
+usage="Usage: $0 OUTPUT_DIRECTORY {prepare|train|evaluate|left-approach|left-approach-trajectory}"
 if [[ $# -ne 2 ]]; then
-  echo "Usage: $0 OUTPUT_DIRECTORY {prepare|train|evaluate}" >&2
+  echo "$usage" >&2
   exit 2
 fi
 work=$1
@@ -16,21 +17,25 @@ work=$(realpath "$work")
 case "$stage" in
   prepare) actions=(prepare) ;;
   train|evaluate) actions=(right left) ;;
-  *) echo "Usage: $0 OUTPUT_DIRECTORY {prepare|train|evaluate}" >&2; exit 2 ;;
+  left-approach|left-approach-trajectory) actions=(left) ;;
+  *) echo "$usage" >&2; exit 2 ;;
 esac
 for side in "${actions[@]}"; do
   case "$stage" in
     prepare) args=(/source/training/cup_path.py) ;;
     train) args=(/source/training/train_cup_path.py "/work/$side/config.json") ;;
     evaluate) args=(/source/training/evaluate_cup_path.py "$side") ;;
+    left-approach) args=(/source/training/live_left_cup.py) ;;
+    left-approach-trajectory) args=(/source/training/live_left_cup.py trajectory) ;;
   esac
   docker run --rm --network none --runtime nvidia --user "$(id -u):$(id -g)" \
     -e SOURCE_GIT="$(git -C "$kata" rev-parse HEAD)" -e SOURCE_DIRTY="$(git -C "$kata" status --short)" \
     -e IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$image")" \
     -e PYTHONPATH=/source:/kata:/project:/app:/app/tools:/opt/kata-pin/lib/python3.12/site-packages:/reference/visual_servo_dp:/reference/visual_servo_dp/runtime_packages \
-    -v "$kata:/source:ro" -v "$kata/assets/reference:/reference:ro" -v "$kata/assets/sadocomplete:/sadocomplete:ro" \
+    -v "$kata:/source:ro" -v "$kata/runs:/runs:ro" -v "$kata/assets/reference:/reference:ro" -v "$kata/assets/sadocomplete:/sadocomplete:ro" \
     -v "$kata/assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro" \
     -v "$kata/assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro" \
+    -v "$kata/vendor/policies/wrist_dp/anchor_grasp_io.py:/project/policies/wrist_dp/anchor_grasp_io.py:ro" \
     -v "$kata/vendor/policies/wrist_dp/yakancatch_left_path.py:/project/policies/wrist_dp/yakancatch_left_path.py:ro" \
     -v "$platform/training/wrist_dp/train_yakancatch_left_path.py:/project/training/wrist_dp/train_yakancatch_left_path.py:ro" \
     -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro" \

@@ -3,6 +3,7 @@ import base64
 import json
 from pathlib import Path
 import time
+from uuid import UUID
 
 import cv2
 import numpy as np
@@ -38,6 +39,20 @@ def latest_cloud(path, mount, table, previous, request=None):
     return key, dict(session=str(session), sequence=str(sequence), timestamp_ns=str(stamp), table=table.tolist(), cloud=cloud)
 
 
+def bowl_snapshot(run, runs=Path("/runs")):
+    step = run.get("step")
+    if run.get("state") != "running" or type(step) is not int or not run.get("run_id"):
+        return None
+    try:
+        path = runs / str(UUID(run["run_id"])) / f"step-{step}" / "operator-bowl-cloud.json"
+        packet = json.loads(path.read_bytes())
+        if 0 <= time.monotonic_ns() - int(packet["monotonic_ns"]) < 600_000_000:
+            return packet
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
 class OperatorClouds:
     def __init__(self, prior, frame, shm=Path("/dev/shm")):
         if prior["coordinate_frame"] != frame:
@@ -57,6 +72,11 @@ class OperatorClouds:
         if identity != self.run:
             self.run, self.key, self.next_read, self.next_send = identity, None, 0., 0.
         if now < self.next_read:
+            return
+        if mode == "live" and (snapshot := bowl_snapshot(run)):
+            self.next_read = now + .05
+            self.key = None
+            channel.log(dict(snapshot, run_id=rid, mode=mode, frame=self.frame, source="bowl_dp3"))
             return
         self.next_read = now + .18
         request = None

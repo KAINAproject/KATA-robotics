@@ -1,10 +1,12 @@
 """Receding-horizon wrist target updates within the taught CupMovev3 pickup."""
 import base64
+import logging
 from concurrent.futures import ThreadPoolExecutor
 import time
 
 import numpy as np
 from kata.detection import wrist_target
+from kata.grasp_geometry import GraspConvergence
 from scipy.spatial.transform import Rotation
 
 from kata.http_client import request_json
@@ -145,6 +147,25 @@ def prediction_converged(translation_m, rotation_rad, thresholds):
     return (thresholds is not None and translation_m is not None
             and translation_m < thresholds['translation_m']
             and rotation_rad < np.deg2rad(thresholds['rotation_deg']))
+
+
+def wait_for_palm(stream, send, stop, solver, hand, command, goal, tolerance, execution, label):
+    """Keep publishing the held pose while checking only fresh post-motion feedback."""
+    rules = dict(prediction_translation_m=.005, settled_spread_m=.005, settled_seconds=.3)
+    gate = GraspConvergence(rules, None, execution['command_hz'])
+    after = time.monotonic_ns()
+    while not stop.is_set():
+        measured, stamp = stream.feedback_sample()
+        if stamp > after:
+            after = stamp
+            pose = solver.forward(measured)[hand]
+            if gate.update(stamp, pose[:3, 3], rotation=pose[:3, :3])['converged']:
+                error = np.linalg.norm(pose[:3, 3] - goal)
+                if tolerance is not None and error > tolerance:
+                    logging.warning("%s 静止後の位置差 %.2f mm（目安 %.2f mm）", label, error*1000, tolerance*1000)
+                return
+        send(command, label, time.monotonic() + 1. / execution['command_hz'])
+    raise InterruptedError('Replay stopped')
 
 
 def play_pick(config, solver, reference, client, phase, commands, nominal, times, stream, send, stop,
@@ -321,49 +342,12 @@ def play_pick(config, solver, reference, client, phase, commands, nominal, times
                                                            motion_finished_ns)
                 info.update(overlapped=True, missed_chunk_deadline=missed)
             begin, end = end, following
-        if not info['prediction_converged'] and (prediction_stop is not None or grasp_tolerance is not None):
-            command = planned[commit]
-            grasp_position = feedback_solver.forward(command)[hand, :3, 3] if prediction_stop is None else None
-            period = 1. / execution['command_hz']
-            tracking_times = np.array([0., 1. / update_hz])
-            pending = None
-            awaiting_fresh_goal = False
-
-            def arrived():
-                measured = feedback_solver.forward(stream.feedback())[hand, :3, 3]
-                return np.linalg.norm(measured - grasp_position) <= grasp_tolerance
-
-            while prediction_stop is not None or awaiting_fresh_goal or not arrived():
-                lifted = recover_if_stalled(command, pending) if offset is not None else None
-                if lifted is not None:
-                    command = lifted
-                    motion_finished_ns = time.monotonic_ns()
-                    pending = worker.submit(prepare, commit, commit, command, None, motion_finished_ns,
-                                            require_fresh_history=True)
-                    awaiting_fresh_goal = True
-                if pending is None:
-                    pending = worker.submit(prepare, commit, commit, command, offset, next_observation_after(info))
-                if not pending.done():
-                    send(command, f'{label}_visual_servo_wait', time.monotonic() + period)
-                    continue
-                chunk, offset, info = confirm_after_motion(pending.result(), commit, commit, command, offset,
-                                                           motion_finished_ns)
-                log(info)
-                command = chunk[-1]
-                if info['prediction_converged']:
-                    pending = None
-                    break
-                pending = worker.submit(prepare, commit, commit, command, offset, next_observation_after(info))
-                phase_name = f'{label}_visual_servo_dp' if offset is not None else f'{label}_replay'
-                play_segment(send, phase_name, chunk, tracking_times, execution)
-                motion_finished_ns = time.monotonic_ns()
-                if prediction_stop is None:
-                    grasp_position = feedback_solver.forward(command)[hand, :3, 3]
-                awaiting_fresh_goal = False
-            if pending is not None and not pending.cancel():
-                while not pending.done():
-                    send(command, f'{label}_rejoin_plan', time.monotonic() + period)
-            planned[commit] = command
+        # Prediction thresholds only end planning. Never extend a finished
+        # approach to chase a residual or skip observing the measured hand.
+        command = planned[commit]
+        goal = solver.forward(command)[hand, :3, 3]
+        wait_for_palm(stream, send, stop, solver, hand, command, goal, grasp_tolerance,
+                      execution, f'{label}_visual_servo_wait')
     rejoin = min(rejoin_by, phase.hold_until + wrist['rejoin_frames'])
     if offset is not None and rejoin > commit + 1:
         tail = while_holding(lambda: rejoin_grasp(solver, commands, nominal, reference.joints, phase, rejoin,

@@ -13,6 +13,28 @@
     "service": "trajectory/reference-ik",
     "operation": "plan"
   },
+  "check-motion-plan": {
+    "name": "選んだ全動作の到達範囲を事前チェック",
+    "service": "trajectory/reference-ik",
+    "operation": "check-motion-plan",
+    "uses": ["inspect-start-joints", "check-pickup-target", "inspect-motion-tools"]
+  },
+  "check-pickup-target": {
+    "name": "最初の手首予測点とIK解を確認",
+    "service": "trajectory/wrist-dp",
+    "operation": "check-pickup-target",
+    "uses": ["observe-pickup-depth", "observe-pickup-wrist"]
+  },
+  "inspect-motion-tools": {
+    "name": "事前チェック用の道具位置を観測",
+    "service": "perception",
+    "operation": "inspect-motion-tools"
+  },
+  "inspect-start-joints": {
+    "name": "開始時の関節位置を読み取る",
+    "service": "robot-io",
+    "operation": "inspect-joints"
+  },
   "reference-home-v1": {
     "name": "参照の初期姿勢",
     "service": "trajectory/reference-ik",
@@ -62,9 +84,11 @@
     "operation": "correct-grasp",
     "uses": [
       "observe-recorded-wrist",
-      "observe-wrist-history",
-      "read-joints",
+      "observe-grasp-wrist",
       "play-motion",
+      "begin-motion",
+      "read-motion",
+      "cut-motion",
       "stop-motion"
     ]
   },
@@ -73,8 +97,50 @@
     "service": "trajectory/reference-ik",
     "operation": "carry",
     "uses": [
-      "play-motion"
+      "play-motion",
+      "read-joints"
     ]
+  },
+  "observe-current-d435": {
+    "name": "続行判断用に現在のD435を撮影",
+    "service": "perception",
+    "operation": "current-d435"
+  },
+  "assess-task-readiness": {
+    "name": "Qwenが所作の目的と現在の状態から続行可否を判断",
+    "service": "task-understanding",
+    "operation": "assess-task-readiness"
+  },
+  "capture-failure-observations": {
+    "name": "停止時のカメラ画像を取得",
+    "service": "perception",
+    "operation": "motion-snapshot"
+  },
+  "observe-recovery-views": {
+    "name": "把持側手首とD435の同時画像",
+    "service": "perception",
+    "operation": "recovery-views"
+  },
+  "select-right-cup-grasp": {
+    "name": "Qwenが右手の茶碗把持・P制御による補正・停止を選択",
+    "service": "task-understanding",
+    "operation": "select-right-cup-grasp"
+  },
+  "classify-grasp-offset": {
+    "name": "Qwenが定常誤差の微調整可否を判断",
+    "service": "task-understanding",
+    "operation": "classify-grasp-offset"
+  },
+  "diagnose-robot-motion": {
+    "name": "Qwenが画像と関節角から動作を診断",
+    "service": "task-understanding",
+    "operation": "diagnose-motion"
+  },
+  "correct-robot-motion": {
+    "name": "選択したロボットの修正動作",
+    "service": "trajectory/reference-ik",
+    "operation": "correct-motion",
+    "uses": ["open-motion", "read-joints", "play-motion"]
   },
   "open-motion": {
     "service": "robot-io",
@@ -107,13 +173,6 @@
   "finish-motion": {
     "service": "robot-io",
     "operation": "finish"
-  },
-  "observe-wrist-history": {
-    "service": "perception",
-    "operation": "history",
-    "uses": [
-      "read-joints"
-    ]
   },
   "observe-recorded-wrist": {
     "service": "perception",
@@ -162,11 +221,36 @@
     "service": "trajectory/reference-ik",
     "operation": "prepare-taught"
   },
+  "observe-right-cup-cloud": {"service": "perception", "operation": "right-cup-cloud"},
+  "observe-left-cup-cloud": {"service": "perception", "operation": "left-cup-cloud"},
+  "observe-chakin-cloud": {"service": "perception", "operation": "chakin-cloud"},
+  "predict-right-cup-dp3": {"service": "trajectory/wrist-dp", "operation": "right-cup-dp3"},
+  "predict-left-cup-dp3": {"service": "trajectory/wrist-dp", "operation": "left-cup-dp3"},
+  "predict-chakin-dp3": {"service": "trajectory/wrist-dp", "operation": "chakin-dp3"},
+  "observe-caddy-cloud": {"service": "perception", "operation": "caddy-cloud"},
+  "predict-caddy-dp3": {"service": "trajectory/wrist-dp", "operation": "caddy-dp3"},
+  "observe-kettle-cloud": {"service": "perception", "operation": "kettle-cloud"},
+  "predict-kettle-dp3": {"service": "trajectory/wrist-dp", "operation": "kettle-dp3"},
+  "observe-chasen-cloud": {"service": "perception", "operation": "chasen-cloud"},
+  "predict-chasen-dp3": {"service": "trajectory/wrist-dp", "operation": "chasen-dp3"},
   "replay-taught-section": {
     "name": "教示の関節軌道を再生",
     "service": "trajectory/reference-ik",
     "operation": "replay-taught",
     "uses": [
+      "observe-right-cup-cloud", "predict-right-cup-dp3",
+      "observe-left-cup-cloud", "predict-left-cup-dp3",
+      "observe-chakin-cloud", "predict-chakin-dp3",
+      "observe-caddy-cloud", "predict-caddy-dp3",
+      "observe-kettle-cloud", "predict-kettle-dp3",
+      "observe-chasen-cloud", "predict-chasen-dp3", "begin-motion", "read-motion", "cut-motion",
+      "assess-task-readiness", "observe-recovery-views", "classify-grasp-offset", "select-right-cup-grasp",
+      "observe-grasp-bowl",
+      "observe-grasp-kettle",
+      "observe-grasp-utensil",
+      "observe-grasp-kensui",
+      "observe-grasp-caddy",
+      "read-joints",
       "play-motion"
     ]
   },
@@ -176,7 +260,9 @@
     "operation": "grasp-right-cup",
     "teaching_refinement": {"hand": "right", "object": "bowl", "grasp_window": "right-cup"},
     "uses": [
-      "observe-grasp-wrist",
+      "observe-grasp-bowl",
+      "assess-task-readiness", "observe-recovery-views", "classify-grasp-offset", "observe-grasp-wrist",
+      "read-joints",
       "begin-motion",
       "cut-motion",
       "read-motion"
@@ -188,7 +274,9 @@
     "operation": "grasp-left-cup",
     "teaching_refinement": {"hand": "left", "object": "bowl", "grasp_window": "left-cup"},
     "uses": [
-      "observe-grasp-wrist",
+      "observe-grasp-bowl",
+      "assess-task-readiness", "observe-recovery-views", "classify-grasp-offset", "observe-grasp-wrist",
+      "read-joints",
       "begin-motion",
       "cut-motion",
       "read-motion"
@@ -200,7 +288,8 @@
     "operation": "grasp-kettle",
     "teaching_refinement": {"hand": "left", "object": "kettle", "grasp_window": "kettle"},
     "uses": [
-      "observe-grasp-wrist",
+      "assess-task-readiness", "observe-recovery-views", "classify-grasp-offset", "observe-grasp-wrist",
+      "read-joints",
       "begin-motion",
       "cut-motion",
       "read-motion"
@@ -212,11 +301,90 @@
     "operation": "grasp-chakin",
     "teaching_refinement": {"hand": "right", "object": "cloth", "grasp_window": "chakin"},
     "uses": [
-      "observe-grasp-wrist",
+      "assess-task-readiness", "observe-recovery-views", "classify-grasp-offset", "observe-grasp-wrist",
+      "read-joints",
       "begin-motion",
       "cut-motion",
       "read-motion"
     ]
+  },
+  "grasp-chasen-dp": {
+    "name": "右手のDPで茶筅を掴みに行く",
+    "service": "trajectory/wrist-dp",
+    "operation": "grasp-chasen",
+    "teaching_refinement": {"hand": "right", "object": "whisk", "grasp_window": "chasen"},
+    "uses": ["assess-task-readiness", "observe-recovery-views", "classify-grasp-offset", "observe-grasp-wrist", "read-joints", "begin-motion", "cut-motion", "read-motion"]
+  },
+  "approach-chasen-dp": {
+    "name": "右手を茶筅に近づける",
+    "service": "trajectory/wrist-dp",
+    "operation": "approach-chasen",
+    "uses": ["observe-pickup-depth", "open-motion", "observe-pickup-wrist", "read-joints", "begin-motion", "read-motion"]
+  },
+  "approach-tall-tea-bowl-dp": {
+    "name": "右手を普通の茶碗に近づける",
+    "service": "trajectory/wrist-dp",
+    "operation": "approach-tall-tea-bowl",
+    "uses": ["observe-pickup-depth", "open-motion", "observe-pickup-wrist", "read-joints", "begin-motion", "read-motion"]
+  },
+  "approach-flat-tea-bowl-dp": {
+    "name": "右手を平茶碗に近づける",
+    "service": "trajectory/wrist-dp",
+    "operation": "approach-flat-tea-bowl",
+    "uses": ["observe-pickup-depth", "open-motion", "observe-pickup-wrist", "read-joints", "begin-motion", "read-motion"]
+  },
+  "observe-pickup-depth": {
+    "name": "接近前のD435深度で対象の中心を測る",
+    "service": "perception",
+    "operation": "pickup-depth"
+  },
+  "observe-pickup-wrist": {
+    "name": "接近中の右手首マスクと関節実測を取得",
+    "service": "perception",
+    "operation": "pickup-wrist",
+    "uses": ["read-joints", "inspect-start-joints"]
+  },
+  "observe-grasp-utensil": {
+    "name": "接近前にD435深度で茶巾・茶筅の位置を観測",
+    "service": "perception",
+    "operation": "grasp-utensil-depth"
+  },
+  "observe-grasp-bowl": {
+    "name": "D435で把持前の茶碗位置を一度観測",
+    "service": "perception",
+    "operation": "grasp-bowl"
+  },
+  "observe-grasp-kettle": {
+    "name": "接近前にD435深度でやかん本体の中心を観測",
+    "service": "perception",
+    "operation": "grasp-kettle-depth"
+  },
+  "observe-initial-tools": {
+    "name": "開始時にD435で今回使う道具を認識",
+    "service": "perception",
+    "operation": "initial-tools",
+    "uses": ["check-motion-plan", "clear-startup-view"]
+  },
+  "clear-startup-view": {
+    "name": "開始時の道具探索のため両手を退避",
+    "service": "trajectory/reference-ik",
+    "operation": "clear-startup-view",
+    "uses": ["open-motion", "read-joints", "play-motion"]
+  },
+  "observe-initial-kensui": {
+    "name": "開始時にD435で建水の縁を測る",
+    "service": "perception",
+    "operation": "initial-kensui"
+  },
+  "observe-grasp-kensui": {
+    "name": "接近前にD435深度で建水の位置を観測",
+    "service": "perception",
+    "operation": "grasp-kensui-depth"
+  },
+  "observe-grasp-caddy": {
+    "name": "D435で棗の蓋の中心を測る",
+    "service": "perception",
+    "operation": "grasp-caddy-depth"
   },
   "observe-grasp-wrist": {
     "name": "把持側の手首で対象を観測",

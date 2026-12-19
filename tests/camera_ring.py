@@ -3,13 +3,14 @@ import sys
 import time
 
 
-def publish_table():
+def publish_table(*, include_gemini=True):
     from io import BytesIO
     from pathlib import Path
     import json
 
     import numpy as np
     from PIL import Image
+    from d435_preview import PreviewWriter, preview_path
     from shared_memory import SharedMemoryFrameStore
     from kaina_policy.integrations.wrist_cameras import _publish_frame, DEFAULT_SERIALS
 
@@ -24,9 +25,12 @@ def publish_table():
     distance = (camera["position"][2] + .43) / (np.sin(pitch) + np.cos(pitch) * vertical)
     depth = np.broadcast_to(np.rint(distance[:, None] * 1000), (height, width)).astype(np.uint16)
     color = BytesIO()
-    Image.new("RGB", (width, height), (200, 200, 200)).save(color, format="JPEG")
+    table_image = Image.new("RGB", (width, height), (200, 200, 200))
+    table_image.save(color, format="JPEG")
+    preview = PreviewWriter(preview_path("kaina_d435_frames"))
     store = SharedMemoryFrameStore("kaina_d435_frames", width * height, create=True, ring_slots=16)
-    gemini = SharedMemoryFrameStore("kaina_gemini336_frames", width * height, create=True, ring_slots=16)
+    gemini = (SharedMemoryFrameStore("kaina_gemini336_frames", width * height, create=True, ring_slots=16)
+              if include_gemini else None)
     empty = BytesIO()
     Image.new("RGB",(width,height)).save(empty, format="JPEG")
     blank = empty.getvalue()
@@ -38,6 +42,7 @@ def publish_table():
         while True:
             number += 1
             tick, stamp = time.monotonic_ns(), time.time_ns()
+            preview.write(table_image, stamp, tick)
             metadata = dict(width=width, height=height, rotation_degrees=180, frame_number=number,
                             session_id="synthetic-wrist", monotonic_ns=tick, timestamp_ns=stamp)
             for side,serial in DEFAULT_SERIALS.items():
@@ -46,13 +51,15 @@ def publish_table():
             points = np.empty((0,3),np.float32)
             store.write(points, color.getvalue(), depth, calibration, width, height,
                         host_monotonic_ns=tick, host_timestamp_ns=stamp)
-            gemini.write(points, blank, depth, dict(calibration, source="gemini336",
-                         point_cloud_frame="gemini336_color_optical_frame"), width, height,
-                         host_monotonic_ns=tick, host_timestamp_ns=stamp)
+            if gemini is not None:
+                gemini.write(points, blank, depth, dict(calibration, source="gemini336",
+                             point_cloud_frame="gemini336_color_optical_frame"), width, height,
+                             host_monotonic_ns=tick, host_timestamp_ns=stamp)
             time.sleep(1 / 30)
     finally:
         store.close(unlink=True)
-        gemini.close(unlink=True)
+        if gemini is not None:
+            gemini.close(unlink=True)
 
 
 def serve_test_perception():
@@ -72,6 +79,6 @@ def serve_test_perception():
 
 if __name__ == "__main__":
     if sys.argv[1] == "publish":
-        publish_table()
+        publish_table(include_gemini="--d435-only" not in sys.argv[2:])
     else:
         serve_test_perception()

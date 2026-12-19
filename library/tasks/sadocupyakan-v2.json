@@ -6,7 +6,8 @@
       "skill": "observe-anchor",
       "profile": "sadocupyakan-v2",
       "args": {
-        "region": "right"
+        "region": "right",
+        "cup_detector": "fixed_depth"
       }
     },
     {
@@ -15,7 +16,8 @@
     },
     {
       "skill": "verify-anchor",
-      "profile": "sadocupyakan-v2"
+      "profile": "sadocupyakan-v2",
+      "args": {"reuse_initial": true}
     },
     {
       "skill": "reference-home-v1",
@@ -26,7 +28,8 @@
     },
     {
       "skill": "verify-anchor",
-      "profile": "sadocupyakan-v2"
+      "profile": "sadocupyakan-v2",
+      "args": {"reuse_initial": true}
     },
     {
       "skill": "approach-cup-ik",
@@ -60,7 +63,8 @@
       "skill": "observe-anchor",
       "profile": "sadocupyakan-v2",
       "args": {
-        "region": "handover"
+        "region": "handover",
+        "cup_detector": "fixed_depth"
       }
     },
     {

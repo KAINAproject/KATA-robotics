@@ -1,0 +1,38 @@
+{
+  "session": "CupCatchRealRight",
+  "episode": 1,
+  "session_id": "20261218T055244Z-e05b0ab5",
+  "parts": [
+    "e57364b04a5cf7cc7a768521c2b42fdd2fc58bde2d3c3c1693b012af8c66cb46"
+  ],
+  "origin_ns": 1797573174161282249,
+  "fps": 50,
+  "frames": 1251,
+  "source_topic": "/joint_states",
+  "units": "rad",
+  "recording_manifest_sha256": "a7d9ac496f52147871080cc5e15dcb77dc2cbda972a96182d77bc322f412b7d0",
+  "right_rejoin_ticks": [
+    913,
+    1100
+  ],
+  "left_source_sha256": "4e94335608a7149232c2b2d442ce5b97e0ee7ff9836db3fbc61c529e0fd14379",
+  "left_ceremony_frames": [
+    0,
+    330
+  ],
+  "sha256": {
+    "trajectory.npz": "0eb3a2e8cfc826a378497930dfbcefb182d401c94ffcae8ec2494ff8a644e5aa"
+  },
+  "right_pick_sha256": "1e96e7d828911048e63bcae3b8a742e990b2e8d8fea33845e9f0a1ffb41c2ad6",
+  "right_release_source_sha256": "4e94335608a7149232c2b2d442ce5b97e0ee7ff9836db3fbc61c529e0fd14379",
+  "release_frame": 268,
+  "release_tick": 760,
+  "placement": {
+    "recorded_center_y_m": 0.029,
+    "target_center_y_m": 0.05,
+    "translation_ticks": [
+      470,
+      670
+    ]
+  }
+}

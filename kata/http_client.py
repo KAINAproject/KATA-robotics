@@ -2,8 +2,9 @@
 from contextlib import contextmanager
 from socket import SHUT_RDWR
 from threading import Event, Thread
+from time import monotonic_ns
 
-from .detection import GraspNotConverged, ObservationUnavailable, TargetNotDetected
+from .detection import GraspNotConverged, MotionCheckFailed, ObservationUnavailable, TargetNotDetected
 from http.client import HTTPConnection, HTTPException
 import json
 from urllib.parse import urlsplit
@@ -12,9 +13,11 @@ from urllib.parse import urlsplit
 def raise_detail(detail, service=None):
     code, message = detail.get("code"), detail["message"]
     if code == "target_not_detected":
-        raise TargetNotDetected(detail["source"], detail["attempts"])
+        raise TargetNotDetected(detail["source"], detail["attempts"], message=message)
     if code == "grasp_not_converged":
         raise GraspNotConverged(message)
+    if code == "motion_preflight_failed":
+        raise MotionCheckFailed(message)
     if code == "observation_unavailable":
         raise ObservationUnavailable(message)
     if code == "stopped":
@@ -61,6 +64,7 @@ def module_connection(host, port, timeout, stop=None):
 
 
 def request_json(method, url, payload=None, timeout=5, *, stop=None):
+    timing = {} if isinstance(payload, dict) and payload.get("operation") == "feedback" else None
     endpoint = urlsplit(url)
     if endpoint.scheme != "http" or not endpoint.hostname:
         raise ValueError(f"Invalid module endpoint {url}")
@@ -70,8 +74,17 @@ def request_json(method, url, payload=None, timeout=5, *, stop=None):
     body = None if payload is None else json.dumps(payload, allow_nan=False).encode()
     try:
         with module_connection(endpoint.hostname, endpoint.port, timeout, stop) as connection:
+            if timing is not None:
+                timing["connect_start"] = monotonic_ns()
+                if connection.sock is None:
+                    connection.connect()
+                timing["connected"] = monotonic_ns()
             connection.request(method, path, body, {"Content-Type": "application/json"})
+            if timing is not None:
+                timing["sent"] = monotonic_ns()
             response = connection.getresponse()
+            if timing is not None:
+                timing["headers"] = monotonic_ns()
             data = response.read()
             if not 200 <= response.status < 300:
                 try:
@@ -88,4 +101,7 @@ def request_json(method, url, payload=None, timeout=5, *, stop=None):
     result = json.loads(data)
     if not isinstance(result, dict):
         raise ValueError(f"{method} {url} returned a non-object response")
+    if timing is not None:
+        timing["decoded"] = monotonic_ns()
+        result["_client_ns"] = timing
     return result

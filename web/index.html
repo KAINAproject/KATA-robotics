@@ -6,35 +6,96 @@
   <meta name="color-scheme" content="light">
   <title>KATA 操作盤</title>
   <link rel="stylesheet" href="/style.css">
-  <script defer src="/app.js"></script>
+  <script type="module" src="/app.js"></script>
 </head>
-<body>
+<body class="console">
+  <div class="deck">
   <header>
     <strong>KATA <span>型</span></strong>
     <span id="mode">接続中</span>
   </header>
-  <main>
-    <h1>ロボット操作盤</h1>
-    <section class="panel">
-      <label for="task">タスク</label>
-      <select id="task" disabled></select>
-      <div class="status">
+  <div class="run-line">
         <span class="caption">実行状態</span>
         <p id="state" role="status">接続中</p>
-        <p id="detail"></p>
-      </div>
-      <p id="error" role="alert" hidden></p>
+  </div>
       <div class="controls">
         <button id="start" disabled>再生を開始</button>
         <button id="stop" disabled>停止</button>
       </div>
       <button class="home" id="home" disabled>初期姿勢へ移動</button>
+      <button class="home" id="check" disabled>選択区間の到達可否をチェック</button>
+      <details id="device-menu">
+        <summary id="device-summary" aria-live="polite">機器診断待ち</summary>
+        <div class="device-pop">
+      <p id="device-alert" role="alert" hidden></p>
+      <p id="voltage-reading" hidden></p>
+      <button type="button" id="enable-voltage-sound" hidden>電圧警報音を有効にする</button>
+      <p id="voltage-alert" role="alert" hidden></p>
+        </div>
+      </details>
+  </div>
+  <main>
+    <nav class="view-links" aria-label="操作メニュー">
+      <a href="#operation">操作設定</a>
+      <a href="#recording">教示録画</a>
+    </nav>
+    <div class="settings">
+    <section class="panel" id="operation" aria-label="ロボット操作">
+      <div class="recovery-setting">
+        <label><input type="checkbox" id="auto-recovery" disabled aria-describedby="recovery-hint">
+          Qwenで微調整・自動復旧
+          <span id="recovery-state" role="status">確認中</span>
+        </label>
+        <p id="recovery-hint">実行中も変更できます。実機の実行器を再起動するとオンに戻ります。</p>
+        <p id="recovery-error" role="alert" hidden></p>
+        <p id="recovery-notice" role="status" hidden></p>
+        <p id="operator-call" role="alert" hidden></p>
+      </div>
+      <div class="status">
+        <p id="detail"></p>
+        <div id="recognition" hidden>
+          <p id="recognition-latest" role="status"></p>
+          <details><summary>道具の認識・補正ログ</summary><ol id="recognition-events"></ol></details>
+        </div>
+      </div>
+      <p id="error" role="alert" hidden></p>
+      <details id="motion-check" hidden></details>
+      <h2>通しのお点前</h2>
+      <label for="ceremony-task">バージョン</label>
+      <select id="ceremony-task" disabled></select>
+      <div id="grasp-controls" hidden>
+        <label for="grasp-mode">把持方式</label>
+        <select id="grasp-mode"></select>
+        <details><summary>所作ごとの把持方式</summary><div id="grasp-overrides"></div></details>
+      </div>
+      <div id="teaching-actions"></div>
+      <section id="diagnosis" hidden><h2>Qwenの動作診断</h2>
+        <p id="motion-evidence"></p><p id="cause"></p><p id="uncertainty"></p>
+        <label for="choice">試す動作</label><select id="choice"></select><p id="why"></p>
+        <button id="recover" disabled>選んだ関節動作を試す</button><button id="diagnose" hidden>診断をやり直す</button>
+      </section>
+    </section>
+    <section class="panel recording" id="recording" aria-labelledby="recording-title">
+      <h2 id="recording-title">教示録画</h2>
+      <p>通しのお点前</p>
+      <div class="recording-status">
+        <p id="recording-state" role="status">接続中</p>
+        <span id="recording-elapsed" hidden></span>
+        <p id="recording-detail" hidden></p>
+      </div>
+      <p id="recording-error" role="alert" hidden></p>
+      <div class="controls">
+        <button id="recording-start" disabled>録画を開始</button>
+        <button id="recording-stop" disabled>停止して保存</button>
+      </div>
     </section>
     <nav class="downloads" aria-label="Foxglove 用ダウンロード">
+      <small>操作音声　VOICEVOX:ずんだもん</small>
       <h2>Foxglove</h2>
       <a href="/downloads/kata-operator.foxe" download>KATA 拡張をダウンロード</a>
       <a href="/downloads/operator-layout.json" download>推論・録画レイアウトをダウンロード</a>
     </nav>
+    </div>
   </main>
 </body>
 </html>

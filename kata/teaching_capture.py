@@ -4,16 +4,19 @@ from collections import Counter
 from contextlib import ExitStack, closing
 from pathlib import Path
 import time
+from uuid import UUID
 
 from rosbags.rosbag2 import Reader, Writer
 from rosbags.rosbag2.writer import CompressionFormat, CompressionMode, StoragePlugin
 
+from .teaching_telemetry import Telemetry
 from .camera_topics import RGBD, WRISTS
-from .modules import profile_path, read, run_dir, write
+from .modules import profile_path, read, recognition_history, run_dir, write
 
+RECOGNITION = "/kata/recognition"
 JOINTS = "/joint_states"
 META = "/kaina/camera/frame_metadata"
-REQUIRED = {JOINTS, *WRISTS.values(), *(topic for pair in RGBD.values() for topic in pair)}
+REQUIRED = {JOINTS, *WRISTS.values(), *RGBD["d435"]}
 
 
 class Capture:
@@ -23,6 +26,7 @@ class Capture:
         self.counts = Counter()
         self.dropped = Counter()
         self.progress_at = 0
+        self.started_ns = time.time_ns()
         self.started = time.monotonic()
         self.last_seen = {}
         self.writer = Writer(directory / "teaching", version=9, storage_plugin=StoragePlugin.MCAP)
@@ -66,6 +70,40 @@ def capture_clip(capture, path):
             capture.progress()
 
 
+class RecognitionRecorder:
+    """Follow the inference run independently of the teaching session ID."""
+    def __init__(self, capture, codec, channel):
+        self.capture = capture
+        self.codec = codec
+        self.channel = channel
+        self.seen = set()
+        self.observation = None
+
+    def poll(self):
+        root = self.capture.directory.parent
+        try:
+            rid = str(UUID(read(root / "latest.json")["run_id"]))
+            directory = root / rid
+            for row in recognition_history(directory):
+                stamp = row["time_ns"]
+                key = (rid, stamp, row.get("target"), row["event"])
+                if stamp >= self.capture.started_ns and key not in self.seen:
+                    self.capture.append(self.channel, stamp, self.codec.serialize_json(row))
+                    self.seen.add(key)
+            index = directory / "latest-observation.json"
+            version = (rid, index.stat().st_mtime_ns)
+            if version == self.observation or version[1] < self.capture.started_ns:
+                return
+            step = int(read(index)["step"])
+            packet = read(directory / f"step-{step}" / "operator-observation.json")
+            packet.pop("cloud", None)
+            packet.update(run_id=rid, event="observation", step=step)
+            self.capture.append(self.channel, version[1], self.codec.serialize_json(packet))
+            self.observation = version
+        except FileNotFoundError:
+            pass  # No inference or observation yet.
+
+
 def capture_live(capture, job):
     from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
     from policies.common.shared_memory import FrameSequenceUnavailable, SharedMemoryRgbReader
@@ -74,12 +112,13 @@ def capture_live(capture, job):
     cameras = read(profile_path(job))["cameras"]
     timeout = cameras["wait_seconds"]
     codec = Ros2CdrCodec()
-    types = {JOINTS:"sensor_msgs/msg/JointState", META:"std_msgs/msg/String"}
+    types = {RECOGNITION:"std_msgs/msg/String", JOINTS:"sensor_msgs/msg/JointState", META:"std_msgs/msg/String"}
     for color, depth in RGBD.values():
         types.update({color:"sensor_msgs/msg/CompressedImage", depth:"sensor_msgs/msg/Image"})
     types.update({topic:"sensor_msgs/msg/CompressedImage" for topic in WRISTS.values()})
     channels = {name:capture.writer.add_connection(name, msgtype, typestore=codec.typestore)
                 for name,msgtype in types.items()}
+    recognition = RecognitionRecorder(capture, codec, channels[RECOGNITION])
     began = time.monotonic_ns()
     heads = {}
     joint_seq = 0
@@ -109,10 +148,12 @@ def capture_live(capture, job):
         heads[name] = session, sequence
 
     with ExitStack() as stack:
+        telemetry = Telemetry(capture, codec)
+        stack.callback(telemetry.close)
         job.ask("open-teaching-feedback")
         stack.callback(job.ask, "close-teaching-feedback")
         readers = {name:stack.enter_context(closing(SharedMemoryRgbReader(cameras[name], include_depth=True)))
-                   for name in RGBD}
+                   for name in RGBD if name in cameras}
         next_joints = 0
         while not capture.stopping():
             for name, reader in readers.items():
@@ -140,12 +181,15 @@ def capture_live(capture, job):
                 for seq, stamp, payload in job.ask("read-teaching-feedback", after=joint_seq)["samples"]:
                     capture.append(channels[JOINTS], int(stamp), base64.b64decode(payload, validate=True))
                     joint_seq = seq
+                telemetry.poll()
+                recognition.poll()
                 next_joints = now + .05
             missing = [topic for topic in REQUIRED if now - capture.last_seen.get(topic, capture.started) > timeout]
             if missing:
                 raise RuntimeError("教示データの受信タイムアウト " + ", ".join(sorted(missing)))
             capture.progress()
             capture.stop.wait(.012)
+        recognition.poll()
 
 
 def record(job, stop):

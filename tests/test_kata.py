@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import numpy as np
@@ -36,7 +36,7 @@ class DetectionTests(unittest.TestCase):
         stop = RunSignal()
         stamps = []
         class Camera:
-            def d435_scene(self, *, after_ns, stop):
+            def d435_scene(self, *, after_ns, stop, depth_only=False):
                 stamps.append(after_ns + 1)
                 return {"monotonic_ns": stamps[-1], "session_id": 7}
         def missing(*args, **kwargs):
@@ -49,9 +49,116 @@ class DetectionTests(unittest.TestCase):
         self.assertIs(stop.failure, caught.exception)
         self.assertTrue(stop.is_set())
 
+    def test_sam3_cup_uses_only_masked_depth_from_the_recognized_frame(self):
+        config = json.loads((LIBRARY / "profiles/sadocupyakan-v2.json").read_text())
+        v, u = np.indices((48, 96))
+        cups = ((u - 24)**2 + (v - 24)**2 <= 16**2) | ((u - 71)**2 + (v - 24)**2 <= 16**2)
+        above = np.where(cups, .050 + .0015 * (v - 24), 0.)
+        xyz = np.stack((.28 + .004 * u, -.21 + .004 * (v - 24), above - .43), axis=-1)
+        plane = dict(normal=[0., 0., 1.], plane_offset=.43)
+        workspace = np.ones_like(cups)
+
+        frames = [dict(monotonic_ns=i, session_id=1, height=96, width=192, color=color)
+                  for i, color in enumerate((b"empty", b"two bowls"), 1)]
+        cutoffs = []
+        seen = []
+        selected = []
+        y, x = np.ogrid[:96, :192]
+        masks = (np.zeros((96, 192), dtype=bool), (x - 142)**2 + (y - 48)**2 <= 32**2)
+        detection = dict(model="facebook/sam3", boxes_px=[[110, 16, 175, 81]])
+
+        def segment(frame):
+            seen.append(frame["color"])
+            return masks[frame["monotonic_ns"] - 1], detection
+
+        class Camera:
+            def d435_scene(self, *, after_ns, stop, depth_only=False):
+                cutoffs.append(after_ns)
+                return frames[after_ns]
+
+        with patch("policies.reference_replay.pick_place_vision.tabletop_points",
+                   return_value=(xyz, workspace, above, plane)) as depth:
+            frame, (anchors, quality) = capture_cup(config, Camera(), None, RunSignal(), 0, segment_cup=segment,
+                                                   on_mask=lambda frame, pixels: selected.append((frame, pixels)))
+
+        self.assertEqual(cutoffs, [0, 1])
+        self.assertIs(frame, frames[1])
+        depth.assert_called_once_with(frames[1], None, config["planning"])
+        self.assertEqual(seen, [sample["color"] for sample in frames])
+        self.assertEqual(quality["cup_detection"], detection)
+        np.testing.assert_allclose(anchors["right_cup"][:2, 3], [.564, -.21], atol=.004)
+        self.assertEqual([row[0]["monotonic_ns"] for row in selected], [1, 2])
+        self.assertIsNone(selected[0][1])
+        np.testing.assert_array_equal(selected[1][1], cups & masks[1][::2, ::2])
+
+        # The RGB-D detector can see other dark pixels alongside the cup.
+        # Its published region must contain only the component used for the anchor.
+        hsv = np.zeros((*cups.shape, 3), np.uint8)
+        disc = (u - 24)**2 + (v - 24)**2 <= 16**2
+        small_patch = (u - 71)**2 + (v - 24)**2 <= 4**2
+        hsv[..., 2] = np.where(disc | small_patch, 50, 240)
+        selected.clear()
+        with patch("policies.reference_replay.pick_place_vision.tabletop_pixels",
+                   return_value=(xyz, hsv, workspace, above, plane)):
+            _, (_, quality) = capture_cup(config, Camera(), None, RunSignal(), 0,
+                                         on_mask=lambda frame, pixels: selected.append(pixels))
+        np.testing.assert_array_equal(selected[0], disc)
+        self.assertEqual(selected[0].sum(), quality["right_cup"]["points"])
+
     def test_repeated_frame_is_a_camera_error(self):
         with self.assertRaises(ObservationUnavailable):
             find_target("camera", 3, 10, RunSignal(), lambda _: (10, None), lambda _: None)
+
+    def test_depth_cup_uses_one_z16_image_and_rejects_missing_or_ambiguous_targets(self):
+        config = json.loads((LIBRARY / "profiles/sadocupyakan-v2.json").read_text())
+        config["detection_attempts"] = 1
+        h, w = 480, 640
+        v, u = np.ogrid[:h, :w]
+        intrinsics = dict(width=w, height=h, fx=400, fy=400, ppx=320, ppy=240)
+        mount = np.diag([1., -1., -1., 1.])
+        mount[:3, 3] = [.45, 0, .15]
+        camera = Mock()
+
+        def locate(bowls, handover=False, convex=False):
+            depth = np.full((h, w), 595, dtype="<u2")
+            for cx, cy in bowls:
+                rr = ((u-cx)**2 + (v-cy)**2) / 42**2
+                depth[rr <= 1] = 575 - 46 * rr[rr <= 1]
+                if convex:
+                    depth[rr <= 1] = 529 + 46 * rr[rr <= 1]
+                depth[cy-2:cy+3, cx-2:cx+3] = 0
+            frame = dict(width=w, height=h, depth_z16=depth.tobytes(), depth_scale=.001, depth_stride=2*w,
+                         calibration=dict(color_intrinsics=intrinsics, recorded_depth_alignment="color"),
+                         monotonic_ns=2, session_id=7)
+            camera.reset_mock()
+            camera.d435_scene.return_value = frame
+            mask = Mock()
+            stop = RunSignal()
+            try:
+                _, (anchors, quality) = capture_cup(config, camera, mount, stop, 1, session=7, handover=handover,
+                                                    on_mask=mask, depth_only=True)
+            finally:
+                camera.d435_scene.assert_called_once_with(after_ns=1, stop=stop, depth_only=True)
+            self.assertEqual(quality["cup_detection"]["source"], "depth")
+            pixels = mask.call_args.args[1]
+            self.assertFalse(np.any(pixels & (depth[::2, ::2] == 0)))
+            return anchors, pixels
+
+        right, left = (260, 370), (365, 215)
+        for handover, key, point in ((False, "right_cup", right), (True, "handover_cup", left)):
+            with self.subTest(handover=handover):
+                anchors, pixels = locate([right, left], handover)
+                cx, cy = point
+                expected = [.45 + (cx-320)*.54/400, -(cy-240)*.54/400, -.402]
+                np.testing.assert_allclose(anchors[key][:3, 3], expected, atol=.005)
+                self.assertTrue(pixels[cy//2, cx//2+8])
+                other_x, other_y = right if handover else left
+                self.assertFalse(pixels[other_y//2, other_x//2+8])
+        for missing in ([], [left], [right, (440, 370)]):
+            with self.subTest(bowls=missing), self.assertRaises(TargetNotDetected):
+                locate(missing)
+        with self.assertRaises(TargetNotDetected):
+            locate([right], convex=True)
 
     def test_user_stop_between_attempts(self):
         stop = RunSignal()

@@ -74,6 +74,7 @@ services:
     command: ["--port", "8081", "--grasp-profile", "/kata/library/profiles/sadocomplete.json"]
     volumes:
       - ./library/profiles:/kata/library/profiles:ro
+      - ./library/references:/kata/library/references:ro
       - ./assets/sadocomplete:/sadocomplete:ro
       - ./assets/reference:/reference:ro
       - ./assets/encoder:/project/models/wrist_dp/pick_place_v23_yolo_umi_ee_e95_20261201/checkpoint:ro
@@ -81,6 +82,7 @@ services:
       - ${KATA_RUNS_DIR:-./runs}:/runs
     healthcheck:
       <<: *health
+      start_period: 5m
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2).close()"]
   robot-io:
     <<: *module

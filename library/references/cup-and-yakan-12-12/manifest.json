@@ -1,0 +1,28 @@
+{
+  "session": "CupAndYakan12_12",
+  "session_id": "20261212T092806Z-e54b7787",
+  "episode": 2,
+  "recording_manifest_sha256": "2fed1bbb7dde227a3a1933e22c9da0cb520d195f78e033a60a68fcecbb457370",
+  "parts": [
+    "d8aeedef21ec04e01c9c40ab9469e3e8e12f2be3b466537328b3767cf95bf947",
+    "81e46d6b576234d87dbbafd54757e713742b22e3542cdb97d662da75e2323f26",
+    "fd3c50b21538918c9928cdec1115d2ce55101d0c6e7a76a36d3267ff860b3318"
+  ],
+  "origin_ns": 1797067780781575385,
+  "last_timestamp_ns": 1797067914456827514,
+  "fps": 50,
+  "frames": 6685,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 13360,
+  "first_joint_ns": 1797067780812047381,
+  "last_joint_ns": 1797067914454966760,
+  "max_gap_ns": {
+    "/joint_states": 46872676
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "aa02b0de568119e5fd5e867b7c5e2063dcaa326438b8e8735c3e4df593cb5f5d"
+  }
+}

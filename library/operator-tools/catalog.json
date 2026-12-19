@@ -1,4 +1,10 @@
 {
+  "round_tray": {
+    "label": "丸盆",
+    "size_m": [0.36, 0.36, 0.01],
+    "yaw_symmetry_order": 0,
+    "examples": []
+  },
   "tea_bowl": {
     "label": "茶碗",
     "min_score": 0.8,
@@ -323,6 +329,8 @@
   "kettle": {
     "label": "やかん",
     "min_score": 0.82,
+    "body_center_m": [0.00913, 0.00003, -0.03853],
+    "body_radii_m": [0.06443, 0.06254, 0.05590],
     "size_m": [
       0.13,
       0.15,
@@ -512,6 +520,7 @@
   },
   "tea_cloth": {
     "label": "茶巾",
+    "long_axis_xy": [-0.98716, 0.15975],
     "min_score": 0.89,
     "size_m": [
       0.049,

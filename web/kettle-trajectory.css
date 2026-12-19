@@ -1,0 +1,106 @@
+.trajectory {
+  max-width: 1180px;
+  margin-block: clamp(22px, 4vh, 48px);
+}
+
+.trajectory h1 { margin-bottom: 8px; }
+.trajectory h2 { font-size: 1.15rem; margin: 0 0 10px; }
+.trajectory h3 { font-size: .95rem; margin: 0 0 8px; }
+.trajectory-note { color: #476256; font-size: .86rem; }
+#reference { margin-bottom: 20px; }
+
+.trajectory-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 325px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.trajectory-grid > .panel { padding: clamp(16px, 2.5vw, 28px); }
+.trajectory fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.trajectory legend { font-weight: 650; margin-bottom: 10px; }
+.trajectory label { margin-bottom: 6px; }
+
+.placement-incident {
+  background: #fbf4e5;
+  border: 1px solid #ece0c6;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 18px;
+}
+.placement-incident p { margin: 4px 0; font-variant-numeric: tabular-nums; }
+.placement-incident button { margin-top: 10px; }
+
+.axis-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.trajectory input[type=number] {
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 9px;
+  border: 1px solid #9aada1;
+  border-radius: 6px;
+  color: #17352f;
+  background: white;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.axis-inputs input { display: block; margin-top: 4px; }
+.trajectory input:focus-visible { outline: 3px solid #c28632; outline-offset: 2px; }
+
+#offset-limit { margin: 0 0 15px; }
+.edit-actions, .edit-secondary { display: flex; gap: 8px; }
+.edit-actions { margin-top: 18px; }
+.edit-secondary button, .placement-incident button { min-height: 42px; font-size: .86rem; padding: 6px 9px; }
+.trajectory button.secondary:enabled { background: #fafaf6; color: #234638; border-color: #abbcaf; }
+#editor-status, #editor-error { font-size: .88rem; margin-block: 12px; }
+#editor-error { padding: 8px 10px; border-radius: 6px; background: #faebe7; color: #842b1e; }
+
+.trajectory-legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.trajectory-legend li { font-size: .82rem; color: #476256; display: flex; align-items: center; gap: 6px; }
+.trajectory-legend li::before { content: ""; display: block; width: 20px; border-top: 3px solid #185b49; }
+.trajectory-legend .saved-path::before { border-color: #596b79; border-top-style: dashed; }
+.trajectory-legend .seat-point::before { width: 8px; height: 8px; border: 0; border-radius: 50%; background: #a96412; }
+
+.viewer-heading, .point-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.viewer-heading { justify-content: space-between; }
+.viewer-heading h2 { margin: 0; }
+.viewer-heading button, .point-tools button, .point-tools select { width: auto; min-height: 42px; font-size: .86rem; }
+.point-tools { margin-top: 12px; align-items: end; }
+.point-tools label { margin: 0; }
+.point-tools select { display: block; margin-top: 4px; }
+.point-tools button { max-width: 100%; }
+#robot-viewport {
+  position: relative;
+  height: clamp(315px, 50vh, 535px);
+  border: 1px solid #d4dfd8;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #eaf2ee;
+}
+#robot-viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#robot-status { position: absolute; top: 10px; left: 12px; padding: 6px; background: #f7faf7; font-size: .85rem; }
+#point-instructions { margin-bottom: 12px; }
+.trajectory-diagrams { margin-top: 16px; }
+.trajectory-diagrams summary { color: #185b49; cursor: pointer; margin-bottom: 8px; font-size: .88rem; }
+
+.trajectory-plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.trajectory-plots figure { margin: 0; background: #f7faf7; border: 1px solid #dce5dc; border-radius: 8px; }
+.trajectory-plots figcaption { padding: 11px 12px 0; font-size: .9rem; font-weight: 650; }
+.trajectory-plots canvas { display: block; width: 100%; height: 235px; }
+.trajectory-preview label[for=track-frame] { margin-top: 16px; }
+#track-frame { width: 100%; accent-color: #185b49; margin-inline: 0; }
+#track-point { display: block; font-size: .88rem; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+#estimate { margin-top: 10px; }
+
+@media (max-width: 860px) {
+  .trajectory-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 535px) {
+  .trajectory-plots { grid-template-columns: 1fr; }
+  .trajectory-plots canvas { height: 205px; }
+}

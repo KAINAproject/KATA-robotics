@@ -75,6 +75,7 @@ class DisplayToolPoses:
         self.catalog = catalog
         self.positions = {}
         self.rotations = {}
+        self.resolved_headings = set()
 
     def update(self, objects, stamp, holding):
         result = []
@@ -102,14 +103,30 @@ class DisplayToolPoses:
                                      for corner in obj["bounds_m"]]
 
             q = obj.get("orientation_xyzw")
-            if q is not None:
+            track = self.rotations.get(ident)
+            unresolved = obj.get("orientation_constraint") in ("axis_only", "ambiguous")
+            if track is not None and (q is None or (
+                    unresolved and ident in self.resolved_headings and qs != "hand_estimate")):
+                # Partial fits can tilt as well as spin. Do not let them confirm a turn.
+                shown["orientation_xyzw"] = track.value
+                seen = int(obj.get("orientation_observed_ns") or stamp or 0)
+                if seen > track.stamp and qs not in ("last_seen", "last_estimate"):
+                    track.recent.clear()
+                    track.stamp = seen
+            elif q is not None:
+                if (ident not in self.resolved_headings and obj.get("orientation_constraint") in {"full", "symmetric"}
+                        and qs not in ("hand_estimate", "last_seen", "last_estimate")):
+                    # An upright support plane can arrive before the spout or fold
+                    # becomes visible. Its arbitrary yaw must not delay the first fix.
+                    self.rotations.pop(ident, None)
+                    self.resolved_headings.add(ident)
                 if ident not in self.rotations:
                     # A partly occluded GLB can flip between fits at the same centre.
                     self.rotations[ident] = RestingValue(ROTATION_DEADBAND, rotation_distance,
                                                          ROTATION_SAMPLES, require_cluster=True)
                 track = self.rotations[ident]
                 seen = int(obj.get("orientation_observed_ns") or stamp or 0)
-                order = (0 if obj.get("orientation_constraint") in ("axis_only", "ambiguous")
+                order = (0 if unresolved
                          else spec.get("yaw_symmetry_order", 1))
                 if (not held and order != 1 and track.value is not None and seen > track.stamp
                         and qs not in ("last_seen", "last_estimate")):

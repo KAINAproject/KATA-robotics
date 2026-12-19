@@ -22,13 +22,17 @@ for task in test-empty-table test-empty-wrist; do
   sed "s/sadocupyakan-v2/$task/g" library/tasks/sadocupyakan-v2.json > "$KATA_TEST_LIBRARY/tasks/$task.json"
 done
 "${stack[@]}" up -d --build --wait
-"${stack[@]}" run --rm --no-deps -v "$PWD/tests:/tests:ro" \
-  -v "$PWD/kata:/kata/kata:ro" --entrypoint python reference-ik -m unittest discover -s /tests -v
+"${stack[@]}" run --rm --no-deps -v "$PWD/tests:/kata/tests:ro" \
+  -v "$PWD/scripts/infer-teaching-events:/kata/scripts/infer-teaching-events:ro" \
+  -v "$PWD/kata:/kata/kata:ro" --entrypoint python reference-ik -m unittest discover -s /kata/tests -v
 docker run --rm --network none -e KATA_MODE=live -v "$PWD/library:/kata/library:ro" -v "$PWD/tests:/tests:ro" \
   --entrypoint python kata-robot-io:v2 /tests/zenoh_loopback.py
+docker compose -f compose.yaml -f compose.live.yaml build d435 d435-zenoh
 docker run --rm -d --name "$project-camera" --network none -e PYTHONPATH=/app:/vendor -v "$PWD/vendor:/vendor:ro" \
   -v "$volume:/dev/shm" -v "$PWD/tests:/tests:ro" -v "$PWD/assets/reference:/fixtures:ro" \
-  --entrypoint python kata-camera-d435:aa85055d1e4a /tests/camera_ring.py publish >/dev/null
+  --entrypoint python kata-d435-live:v1 /tests/camera_ring.py publish >/dev/null
+docker run --rm --network none -v "$PWD/library/profiles:/kata/library/profiles:ro" -v "$PWD/tests:/tests:ro" \
+  -v "$volume:/dev/shm:ro" --entrypoint python kata-d435-zenoh:v1 /tests/d435_zenoh_loopback.py
 docker run --rm --network none -v "$PWD/library:/kata/library:ro" -v "$PWD/tests:/tests:ro" \
   -v "$volume:/dev/shm:ro" --entrypoint python kata-foxglove:v1 /tests/foxglove_images.py
 docker run --rm --network none -e KATA_MODE=live -v "$PWD/library:/kata/library:ro" \

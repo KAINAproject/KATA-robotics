@@ -1,5 +1,7 @@
 """Compact, time-matched D435 observations for the Foxglove operator panel."""
 import base64
+from copy import copy
+from functools import lru_cache
 import logging
 from pathlib import Path
 
@@ -7,10 +9,64 @@ import cv2
 import numpy as np
 from kaina_policy.foreground_pointcloud import depth_rays
 from kaina_policy.integrations.table_geometry import rotation_from_camera
+from policies.reference_replay.pick_place_vision import SAMPLE_STRIDE
 
 from .modules import read, run_dir, step_dir, write
+from .grasp_display import surface_pose
+from .tool_pose import SurfaceModel
 
 DISPLAY_STRIDE = 8
+
+
+@lru_cache(maxsize=1)
+def tool_catalog():
+    return read(Path("/kata/library/operator-tools/catalog.json"))
+
+
+@lru_cache(maxsize=1)
+def cloth_mesh():
+    data = read(Path("/kata/library/operator-tools/pose-models.json"))
+    points = np.asarray(data["models"]["tea_cloth"]["points"]) * data["unit_m"]
+    return SurfaceModel(points, tool_catalog()["tea_cloth"]["yaw_symmetry_order"])
+
+
+def display_surface(name, points, center, quality):
+    try:
+        # Share the mesh and spatial index, keeping each frame's fit independent.
+        mesh = copy(cloth_mesh()) if name == "tea_cloth" else None
+        quality["display_pose"] = surface_pose(name, points, center, quality["table_plane"],
+                                              tool_catalog()[name], quality.get("body_radii_m"), mesh)
+    except (OSError, KeyError, TypeError, ValueError, np.linalg.LinAlgError) as exc:
+        logging.warning("D435 %s display orientation: %s", name, exc)
+
+
+def publish_grasp(job, name, shot):
+    try:
+        write(run_dir(job) / f"operator-{name}-grasp.json", shot)
+    except OSError as exc:
+        logging.warning("D435 %s grasp display: %s", name, exc)
+    return shot
+
+
+def publish_cup_mask(job, frame, selected):
+    """Publish the detector's accepted depth cells in the aligned D435 color image."""
+    try:
+        height, width = frame["height"], frame["width"]
+        if selected is None:
+            pixels = np.zeros((height, width), dtype=np.uint8)
+        else:
+            cells = selected.astype(np.uint8) * 255
+            pixels = cells.repeat(SAMPLE_STRIDE, axis=0).repeat(SAMPLE_STRIDE, axis=1)[:height, :width]
+            if pixels.shape != (height, width):
+                raise ValueError("D435 detector grid and color dimensions differ")
+        ok, png = cv2.imencode(".png", pixels, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        if not ok:
+            raise ValueError("Cannot encode D435 cup mask")
+        write(run_dir(job) / "operator-d435-cup-mask.json",
+              dict(timestamp_ns=frame["timestamp_ns"], frame_id="d435_color_optical_frame",
+                   png=base64.b64encode(png).decode("ascii")))
+    except (OSError, KeyError, TypeError, ValueError, cv2.error) as exc:
+        logging.warning("D435 cup mask: %s", exc)
 
 
 def camera_mount(config, assets):
@@ -47,7 +103,8 @@ def detection_view(frame, coordinate_frame, detection, handover):
         anchors, quality = detection
         name = "handover_cup" if handover else "right_cup"
         objects.append(dict(id=name, label="カップ（受け渡し）" if handover else "カップ（右側）",
-                            position_m=np.asarray(anchors[name])[:3,3].tolist(), bounds_m=quality[name]["bounds"]))
+                            position_m=np.asarray(anchors[name])[:3,3].tolist(), bounds_m=quality[name]["bounds"],
+                            **quality.get("display_pose", {})))
     return dict(frame=coordinate_frame, camera="D435", timestamp_ns=str(frame["timestamp_ns"]),
                 sequence=str(frame["sequence"]), objects=objects,
                 **({"session":str(frame["session_id"])} if "session_id" in frame else {}))

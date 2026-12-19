@@ -1,0 +1,39 @@
+<!doctype html><meta charset=utf-8><title>やかんの把持 | D435</title>
+<style>
+body{background:#0c1624;color:#edf5fc;font:16px system-ui;margin:3vw auto;width:94%;max-width:1300px}
+header,section,footer{display:flex;align-items:center;gap:16px}header{justify-content:space-between}
+h1{font-size:26px}small,p{color:#adc0d3}select,button{background:#20334a;border:1px solid #48617b;color:white;font:inherit;padding:7px 14px;border-radius:8px}
+article{width:49%;background:#142439;border-radius:14px}h3{margin:18px 22px 0}canvas{width:100%;cursor:grab;touch-action:none}input{flex:1;accent-color:#53dacc}footer{margin:20px 0}b{margin-right:20px}
+</style>
+<header><div><small>KATA　 /　 D435　 +　 DP3　　 TRAINING DATA</small><h1>やかんに近づいて握る</h1></div><select id="ep"></select></header>
+<p><b style="color:#ffc65b">● やかん付近</b><b style="color:#54d9ce">● 左手付近</b><b style="color:#ff9477">━ 左掌の実測軌道</b>○ 掌の位置　　格子 5 cm　　最初のコマは手の検出時点</p>
+<section><article><h3>固定参照　<small>初期観測　取っ手から半径 10 cm</small></h3><canvas width="850" height="680"></canvas></article>
+<article><h3>現在の観測　<small id="time"></small></h3><canvas width="850" height="680"></canvas></article></section>
+<footer><button id="play">再生</button><input type="range" id="slider" min="1"><span id="read"></span><button id="reset">視点を戻す</button></footer>
+<p>ドラッグで回転、ホイールで拡大。左右は同じ視点です。色は幾何学的な推定領域で、軌道と色はモデル入力に含みません。</p>
+<script>
+const data=/*DATA*/, $=id=>document.getElementById(id),s=$('slider'),e=$('ep'),cs=document.querySelectorAll('canvas')
+let d,xyz,yaw=-.45,tilt=1,zoom=1,timer
+data.forEach((v,i)=>e.add(new Option('EP '+v.ep+'  /  '+v.split,i)))
+function draw(){
+ let k=+s.value
+ $('time').textContent=d.t[k].toFixed(2)+' 秒'
+ $('read').textContent=k+' / '+s.max+'　人差し指 '+d.finger[k].toFixed(0)+'°'
+ cs.forEach((canvas,col)=>{
+ let ctx=canvas.getContext('2d'),i=col?k:0
+ ctx.clearRect(0,0,850,680)
+ function xy([x,y,z]){x+=35;y+=35;z-=110;let a=x*Math.cos(yaw)-y*Math.sin(yaw),b=x*Math.sin(yaw)+y*Math.cos(yaw);return [425+2.35*zoom*a,340-2.35*zoom*(b*Math.sin(tilt)+z*Math.cos(tilt))]}
+ function line(pts,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();pts.forEach(p=>ctx.lineTo(...xy(p)));ctx.stroke()}
+ for(let j=-300;j<=100;j+=50){line([[j,-300,0],[j,100,0]],'#29415c',1);line([[-300,j,0],[100,j,0]],'#29415c',1)}
+ line(d.path.slice(1),'#ff9477',3)
+ for(let j=i*3072;j<(i+1)*3072;j+=3){let o=xyz[j]>1000,[x,y]=xy([xyz[j]-2000*o,xyz[j+1],xyz[j+2]]);ctx.fillStyle=o?'#ffc65b':'#54d9ce';ctx.fillRect(x-2,y-2,4,4)}
+ ctx.strokeStyle='white';ctx.beginPath();ctx.arc(...xy(d.path[i]),9,0,Math.PI*2);ctx.stroke()
+ })
+}
+function stop(){clearTimeout(timer);timer=null;$('play').textContent='再生'}
+e.onchange=()=>{stop();d=data[e.value];xyz=new Int16Array(Uint8Array.from(atob(d.p),c=>c.charCodeAt(0)).buffer);s.max=d.t.length-1;s.value=1;draw()}
+s.oninput=()=>{stop();draw()}
+$('play').onclick=()=>{if(timer)return stop();if(s.value==s.max)s.value=1;$('play').textContent='停止';function step(){draw();let k=+s.value;if(k>=+s.max)return stop();timer=setTimeout(()=>{s.value=k+1;step()},1000*(d.t[k+1]-d.t[k]))}step()}
+cs.forEach(c=>{c.onpointerdown=a=>c.setPointerCapture(a.pointerId);c.onpointermove=a=>{if(c.hasPointerCapture(a.pointerId)){yaw+=a.movementX*.01;tilt-=a.movementY*.01;draw()}};c.onwheel=a=>{a.preventDefault();zoom=Math.min(4,Math.max(.5,zoom*Math.exp(-a.deltaY*.001)));draw()}})
+$('reset').onclick=()=>{yaw=-.45;tilt=zoom=1;draw()};e.onchange()
+</script>

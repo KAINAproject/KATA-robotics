@@ -1,48 +1,257 @@
 <!doctype html>
-<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MuJoCo 把持シミュレーション · KATA</title>
 <style>
-:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#11181b;color:#edeee9}*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:clamp(16px,4vw,48px)}
-h1{font-size:clamp(23px,3.4vw,39px);font-weight:650;letter-spacing:-.035em;margin:0 0 24px}label{display:block;font-size:13px;color:#b8c6bd;margin-bottom:6px}
-select{font:inherit;max-width:100%;padding:9px 12px;background:#202c2e;border:1px solid #526460;color:inherit;border-radius:5px}video{width:100%;aspect-ratio:2;display:block;background:#0a1011;margin:18px 0 0}
-dl{display:flex;flex-wrap:wrap;gap:14px 40px;border-bottom:1px solid #344446;padding:0 0 17px}dt{color:#adbbb5;font-size:12px}dd{margin:4px 0 0;font-variant-numeric:tabular-nums;font-weight:600}a{color:#a6d9c3;text-underline-offset:4px;margin-right:18px}
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#11181b;color:#ecf0ed}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}main{max-width:1360px;margin:auto;padding:clamp(16px,3vw,42px)}
+h1{font-size:clamp(24px,3.2vw,40px);font-weight:650;letter-spacing:-.04em;margin:0 0 24px}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,298px);grid-template-areas:"viewer settings";gap:20px;align-items:start}
+.viewer{grid-area:viewer;min-width:0}.card{background:#192326;border:1px solid #354447;border-radius:10px;padding:18px}
+form{grid-area:settings}h2,summary{font-size:18px;font-weight:650;margin:0}summary{cursor:pointer}fieldset{border:0;margin:0;padding:0;min-width:0}
+label{display:block;margin:14px 0 5px;font-size:14px;color:#c1cfc8}input,select,button{font:inherit;border:1px solid #506260;border-radius:6px}
+input,select{padding:9px;width:100%;min-width:0;background:#101a1e;color:inherit}button{width:100%;padding:10px;cursor:pointer;font-weight:650;background:#284239;color:#e8f5ed}
+button.primary{background:#addcc2;color:#122c21;border-color:#addcc2}button:disabled{opacity:.43;cursor:default}
+:focus-visible{outline:2px solid #a9e0c0;outline-offset:3px}.coords,.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.actions{margin-top:18px}
+#operation{margin:12px 0 0;font-size:14px;color:#c0cec6;overflow-wrap:anywhere}.error{color:#ffb6a5;margin:10px 0 0}
+.stage{background:#0c1417;border-radius:6px;aspect-ratio:2;display:grid;place-items:center;overflow:hidden;margin:14px 0 0}video,.stage img{display:block;width:100%;height:auto}.stage span{color:#b6c5c2}
+#monitor{margin-bottom:12px}#progress{font-variant-numeric:tabular-nums;color:#c0cec6;margin:7px 0 0}
+dl{display:flex;flex-wrap:wrap;gap:10px 24px;border-bottom:1px solid #344446;padding:0 0 14px}dt{color:#adbbb5;font-size:12px}dd{margin:3px 0 0;font-variant-numeric:tabular-nums;font-weight:650}
+a{display:inline-block;color:#afe1c6;text-underline-offset:4px;margin:3px 15px 1px 0}select#run{font-size:14px}
+#diagnosis{margin:15px 0;padding:15px;background:#111c20;border:1px solid #415954;border-radius:8px}#diagnosis h3{font-size:17px;margin:0}
+#diagnosis p,#retryComparison{font-size:14px;line-height:1.55;margin:8px 0;overflow-wrap:anywhere}.muted{color:#b0c0ba}
+#ideas{display:grid;gap:7px;margin:10px 0}#ideas label{display:flex;align-items:flex-start;gap:9px;margin:0;padding:10px;background:#1a292b;border:1px solid #405650;border-radius:6px;color:inherit;cursor:pointer}
+#ideas input{width:auto;accent-color:#a9dcbb;margin:5px 0 0}#ideas strong,#ideas small{display:block}#ideas small{color:#c2cfc8;margin-top:4px;line-height:1.45}#diagnosis button{width:auto}#retryComparison a{margin:0}
+@media(max-width:760px){.workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"settings" "viewer";gap:12px}.card{padding:14px}h1{margin-bottom:14px}.settings-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}.coords{grid-column:1/-1}}
 </style>
-<main><h1>MuJoCo 把持シミュレーション</h1><label for="run">動作と初期配置</label><select id="run"></select>
-<p id="state" role="status"></p><section id="detail" hidden><video controls muted autoplay loop playsinline aria-label="ロボットと手首カメラ"></video>
-<dl><div><dt>終了理由</dt><dd id="result"></dd></div><div><dt>予測回数</dt><dd id="count"></dd></div><div><dt>終了時の掌と教示把持位置の距離</dt><dd id="distance"></dd></div><div id="agreement" hidden><dt>認識と可視領域の重なり（IoU中央値）</dt><dd id="iou"></dd></div></dl>
-<a id="movie">MP4を開く</a><a id="comparison" hidden>教示と仮想の手首カメラを比較</a><a id="report">実行記録</a></section></main>
+<main>
+<h1>MuJoCo 把持シミュレーション</h1>
+<div class="workspace">
+<form class="card" id="settings">
+<h2>試行の設定</h2>
+<fieldset id="parameters" class="settings-fields">
+<div><label for="target">動作</label><select id="target">
+<option value="chakin">右手で茶巾を掴む</option><option value="kettle">左手でやかんを掴む</option>
+<option value="right-cup">右手で茶碗を掴む</option><option value="left-cup">左手で茶碗を掴む</option></select></div>
+<div><label for="mask">認識方法</label><select id="mask"><option value="rgb">手首カメラで認識</option><option value="sim">MuJoCoの可視マスク</option></select></div>
+<div class="coords"><div><label for="dx">前方に移動 (cm)</label><input id="dx" type="number" step="any" value="0" required></div>
+<div><label for="dy">左方に移動 (cm)</label><input id="dy" type="number" step="any" value="0" required></div></div>
+</fieldset>
+<div class="actions"><button class="primary" id="start" type="submit" disabled>試行を開始</button><button id="stop" type="button" disabled>試行を停止</button></div>
+<p id="operation" role="status">Jetsonに接続中…</p><p id="error" class="error" role="alert" hidden></p>
+</form>
+<div class="viewer">
+<section class="card" id="monitor" hidden><h2 id="liveTitle">実行中の映像</h2><p id="progress"></p>
+<div class="stage"><span id="loading">手首カメラを準備中…</span><img id="liveImage" alt="実行中のロボットと手首カメラ" hidden></div></section>
+<details class="card" id="archive" open><summary>実行履歴</summary>
+<label for="run">保存した試行</label><select id="run" disabled></select><p id="archiveState" role="status"></p>
+<div id="detail" hidden><div class="stage"><video controls muted autoplay loop playsinline aria-label="保存したロボットと手首カメラ"></video></div>
+<dl><div><dt>終了理由</dt><dd id="result"></dd></div><div><dt>予測回数</dt><dd id="count"></dd></div>
+<div><dt>教示の把持位置まで</dt><dd id="distance"></dd></div><div id="agreement" hidden><dt>認識と可視領域の重なり</dt><dd id="iou"></dd></div></dl>
+<p id="retryComparison" hidden></p>
+<section id="diagnosis" aria-labelledby="diagnosisTitle" hidden>
+<h3 id="diagnosisTitle">Qwenの動作診断</h3>
+<p id="diagnosisState" role="status"></p><p id="evidence"></p><p id="cause"></p><p id="uncertainty" class="muted"></p>
+<div id="ideas" role="radiogroup" aria-label="試したい案"></div>
+<button type="button" id="tryIdea" disabled hidden>選んだ案で再試行</button>
+<button type="button" id="diagnoseAgain" hidden>診断をやり直す</button>
+</section>
+<a id="movie">MP4を開く</a><a id="comparison" hidden>教示と仮想の手首カメラを比較</a><a id="report">実行記録</a></div></details>
+</div></div></main>
 <script>
-const id = name => document.getElementById(name);
+const el = name => document.getElementById(name);
 const titles = {'right-cup':'右手で茶碗を掴む','left-cup':'左手で茶碗を掴む',kettle:'左手でやかんを掴む',chakin:'右手で茶巾を掴む'};
-const states = {converged:'掌が収束',step_limit:'試行時間の上限',target_not_detected:'対象を3回未検出',ik_error:'IKで停止',invalid_prediction:'無効な予測で停止'};
-const mask = {rgb:'RGB物体認識',sim:'MuJoCoの可視マスク'};
-function label(r){
-  const [x,y] = r.offset_xy_m.map(v=>Math.round(v*1000));
-  const mm = n => n>0?'+'+n:n;
-  return [titles[r.target],mask[r.mask_source],x||y?'X '+mm(x)+' / Y '+mm(y)+' mm':'教示の配置'].join('　·　');
+const reasons = {converged:'掌が収束',step_limit:'試行時間の上限',target_not_detected:'対象を3回続けて未検出',ik_error:'IKで停止',invalid_prediction:'無効な予測で停止',stopped:'操作画面から停止'};
+const masks = {rgb:'手首カメラ',sim:'可視マスク'};
+const phases = {'ROBOT CORRECTION':'選択した関節を動かしています','REFERENCE':'対象に接近中','AI REFINEMENT':'AIが微調整中','TARGET NOT DETECTED':'対象を再検出中','REFERENCE AFTER CONVERGENCE':'指を閉じて教示に復帰中'};
+const video = document.querySelector('video');
+let runs = [], trial = null, following = null, frameKey = '', pending = false, generation = 0, connected = false;
+let pendingStart = null;
+let diagnosisVersion=0, diagnosisTimer=null, selectedDiagnosis=null;
+let retryRequest=null;
+function active(t){return t && ['starting','running','stopping'].includes(t.state);}
+function errorMessage(message){el('error').textContent=message;el('error').hidden=!message;}
+function controls(){
+  el('parameters').disabled = Boolean(pending || active(trial));
+  el('start').disabled = !connected || pending || Boolean(active(trial));
+  el('stop').disabled = !connected || pending || !active(trial) || trial.state==='stopping';
+  el('tryIdea').disabled = !connected || pending || Boolean(active(trial)) || !el('ideas').querySelector('input:checked');
 }
-async function load(){
- const response = await fetch('/runs.json');
- if(!response.ok) throw Error();
- const runs=await response.json(), select=id('run'), video=document.querySelector('video');
- if(!runs.length){id('state').textContent='完了した実行はまだありません。';select.disabled=true;return;}
- const requested=new URLSearchParams(location.search).get('run'), seen=new Set();
- const choices=runs.filter(r=>{const key=label(r), keep=!seen.has(key)||r.id===requested;seen.add(key);return keep;});
- for(const r of choices) select.add(new Option(label(r),r.id));
- const initial=choices.find(r=>r.id===requested)??choices.find(r=>r.target==='kettle' && r.mask_source==='rgb' && r.offset_xy_m.every(n=>n===0))??choices[0];
- select.value=initial.id;
- function display(){
-  const r=choices.find(r=>r.id===select.value), dir='/'+encodeURIComponent(r.id)+'/';
+async function request(path, data){
+  const opts = data===undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)};
+  const response = await fetch(path, opts), payload = await response.json();
+  if(!response.ok) throw Error(payload.error || 'Jetsonに接続できません。');
+  return payload;
+}
+function selectArchive(){
+  const r = runs.find(row=>row.id===el('run').value);
+  if(!r) return;
+  const dir = '/'+encodeURIComponent(r.id)+'/';
   video.poster=dir+'scene.jpg';video.src=dir+'rollout.mp4';
-  id('result').textContent=states[r.status]??r.status;id('count').textContent=r.predictions+' 回';
-  id('distance').textContent=(r.final_distance_m*1000).toFixed(1)+' mm';
-  id('agreement').hidden=r.mask_iou==null;
-  if(r.mask_iou!=null) id('iou').textContent=(r.mask_iou*100).toFixed(1)+'%';
-  id('comparison').hidden=!r.has_camera_comparison;id('comparison').href=dir+'camera-comparison.jpg';
-  id('movie').href=video.src;id('report').href=dir+'summary.json';id('detail').hidden=false;
+  el('result').textContent=reasons[r.status]??r.status;el('count').textContent=r.predictions+' 回';
+  el('distance').textContent=(r.final_distance_m*1000).toFixed(1)+' mm';
+  el('agreement').hidden=r.mask_iou==null;
+  if(r.mask_iou!=null) el('iou').textContent=(r.mask_iou*100).toFixed(1)+'%';
+  el('comparison').hidden=!r.has_camera_comparison;el('comparison').href=dir+'camera-comparison.jpg';
+  el('movie').href=dir+'rollout.mp4';el('report').href=dir+'summary.json';el('detail').hidden=false;
   const url=new URL(location.href);url.searchParams.set('run',r.id);history.replaceState(null,'',url);
- }
- select.addEventListener('change',display);display();
+  showRetryComparison(r);
+  selectDiagnosis(r);
 }
-load().catch(()=>{id('state').textContent='実行記録を読み込めませんでした。';});
-</script></html>
+function showRetryComparison(r){
+  const panel=el('retryComparison');
+  panel.replaceChildren(); panel.hidden=!r.retry_of;
+  if(!r.retry_of) return;
+  const parent=document.createElement('a');
+  parent.href='?run='+encodeURIComponent(r.retry_of.source_run);
+  parent.textContent='元の試行';
+  const before=r.retry_of.before;
+  const counts=r.predictions_with_overlap==null?'': '　対象とマスクが重なった予測 '+before.predictions_with_overlap+' → '+r.predictions_with_overlap+' 回';
+  const contacts=r.hand_contact_frames==null?'':' ／ 手と対象が接触したフレーム '+r.hand_contact_frames;
+  panel.append(parent, 'からの再試行　'+r.retry_of.label+'。終了理由 '+(reasons[before.status]??before.status)+' → '+(reasons[r.status]??r.status)+'。'+counts+contacts);
+}
+function selectDiagnosis(r,retry=false){
+  const version=++diagnosisVersion;
+  clearTimeout(diagnosisTimer); selectedDiagnosis=null;retryRequest=null;
+  el('diagnosis').hidden=!['target_not_detected','step_limit','ik_error','invalid_prediction'].includes(r.status);
+  for(const name of ['diagnosisState','evidence','cause','uncertainty','ideas']) el(name).replaceChildren();
+  el('tryIdea').hidden=true;el('diagnoseAgain').hidden=true;
+  if(!el('diagnosis').hidden) fetchDiagnosis(r.id,version,true,retry);
+}
+async function fetchDiagnosis(run,version,submit,retry=false){
+  if(version!==diagnosisVersion) return;
+  try{
+    if(submit) el('diagnosisState').textContent='Qwenの診断を読み込み中…';
+    const d=submit?await request('/api/diagnosis',{run_id:run,retry_diagnosis:retry}):await request('/api/diagnosis/'+encodeURIComponent(run));
+    if(version!==diagnosisVersion) return;
+    if(d.state==='failed') throw Error(d.error);
+    if(d.state!=='ready'){
+      el('diagnosisState').textContent=d.state==='queued'?'診断の順番を待っています…':'停止前の画像と関節指令・実測を照合中…';
+      diagnosisTimer=setTimeout(()=>fetchDiagnosis(run,version,d.state==='idle'),1500);
+      return;
+    }
+    selectedDiagnosis=d;
+    el('diagnosisState').textContent='診断済み · '+d.model;
+    const last=d.observed.last_observations;
+    el('evidence').textContent='停止前の'+last.length+'観測　対象の可視画素 '+last.map(x=>x.visible_px).join(' → ')+' px ／ 入力マスク '+last.map(x=>x.mask_px).join(' → ')+' px';
+    const windows=d.evidence.joint_windows??[], tail=windows[windows.length-1];
+    if(tail) el('evidence').textContent+='。停止前の腕の最大変化は指令 '+Math.max(...tail.command_span_deg).toFixed(2)+'°、実測 '+Math.max(...tail.measured_span_deg).toFixed(2)+'°。'+d.evidence.joint_source;
+    if(d.observed.peak_mask_px===0) el('evidence').textContent+='。観測した全フレームで入力マスクは0画素でした。';
+    const refine=d.evidence.refinement;
+    if(refine){
+      el('evidence').textContent+='。微調整中の掌の移動 '+refine.measured_palm_displacement_mm+' mm ／ 最後の予測 '+refine.last_step_mm+' mm';
+      if(refine.ik_position_tolerance_mm!=null) el('evidence').textContent+='（IKの位置許容 '+refine.ik_position_tolerance_mm+' mm）';
+      el('evidence').textContent+=' ／ 教示把持位置まで '+refine.grasp_distance_final_mm+' mm。';
+    }
+    el('cause').textContent='原因の見立て　'+d.cause;
+    el('uncertainty').textContent='未確定の点　'+d.uncertainty;
+    for(const o of d.options){
+      const label=document.createElement('label'),radio=document.createElement('input'),text=document.createElement('span');
+      radio.type='radio';radio.name='diagnosisChoice';radio.value=o.id;radio.onchange=controls;
+      const title=document.createElement('strong');title.textContent=o.label;
+      const why=document.createElement('small');why.textContent=o.why;
+      text.append(title,why);
+      if(o.trial){
+        const detail=document.createElement('small');
+        detail.textContent='停止姿勢からの比較　関節実測の変化 '+o.trial.measured_delta_deg+'° ／ 手首画像の認識マスク '+d.evidence.before.rgb_mask_px+' → '+o.trial.rgb_mask_px+' px ／ 教示把持位置まで '+o.trial.grasp_distance_mm+' mm';
+        text.append(detail);
+      }
+      label.append(radio,text);el('ideas').append(label);
+    }
+    el('tryIdea').hidden=!d.options.length;
+    if(!d.options.length) el('diagnosisState').textContent+='。この観測から提案できるロボットの動作はありません。';
+    if(!d.probe.available){el('diagnosisState').textContent+=' '+(d.probe.note??'追加計測を取得できませんでした。');el('diagnoseAgain').hidden=false;}
+    controls();
+  }catch(error){
+    if(version===diagnosisVersion){
+      el('diagnosisState').textContent=error.message;
+      el('diagnoseAgain').hidden=false;
+    }
+  }
+}
+el('diagnoseAgain').onclick=()=>{
+  const r=runs.find(row=>row.id===el('run').value);
+  if(r) selectDiagnosis(r,true);
+};
+el('tryIdea').onclick=()=>{
+  const choice=el('ideas').querySelector('input:checked');
+  if(!selectedDiagnosis || !choice || selectedDiagnosis.run_id!==el('run').value) return;
+  const key=selectedDiagnosis.run_id+'/'+choice.value;
+  if(retryRequest?.key!==key) retryRequest={key,id:requestId()};
+  action('/api/trial/retry',{run_id:selectedDiagnosis.run_id,option_id:choice.value,request_id:retryRequest.id});
+};
+function archiveLabel(r){
+  const stamp=r.id.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/);
+  const when=stamp ? new Date(stamp[1]+'-'+stamp[2]+'-'+stamp[3]+'T'+stamp[4]+':'+stamp[5]+':'+stamp[6]+'Z').toLocaleString('ja-JP') : r.id;
+  const [x,y]=r.offset_xy_m.map(v=>+(v*100).toFixed(2));
+  return when+(r.retry_of?'　再試行':'')+'　'+titles[r.target]+' · '+masks[r.mask_source]+' · '+(x||y?'X '+x+' / Y '+y+' cm':'教示の配置');
+}
+async function loadArchive(preferred){
+  runs=await request('/runs.json');
+  el('run').replaceChildren(...runs.map(r=>new Option(archiveLabel(r),r.id)));
+  el('run').disabled=!runs.length;el('archiveState').textContent=runs.length?'':'保存した試行はまだありません。';
+  if(runs.length){el('run').value=runs.some(r=>r.id===preferred)?preferred:runs[0].id;selectArchive();}
+}
+function requestId(){
+  const bits=crypto.getRandomValues(new Uint8Array(16));bits[6]=(bits[6]&15)|64;bits[8]=(bits[8]&63)|128;
+  const hex=Array.from(bits,v=>v.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+async function showTrial(t){
+  trial=t;controls();
+  if(t && pendingStart?.id===t.request_id) pendingStart=null;
+  if(active(t)){
+    if(following!==t.id){
+      following=t.id;frameKey='';el('archive').open=false;video.pause();
+      el('liveImage').hidden=true;el('loading').hidden=false;
+      el('target').value=t.target;el('mask').value=t.mask;el('dx').value=t.dx_cm;el('dy').value=t.dy_cm;
+    }
+    el('monitor').hidden=false;el('liveTitle').textContent=titles[t.target];
+    const p=t.progress;
+    el('operation').textContent=t.state==='stopping'?'停止を受け付けました。映像を保存中…':p?'シミュレーション実行中':'モデルとカメラを読み込み中…';
+    el('progress').textContent=p?(phases[p.phase]??'試行を終了中')+'　'+p.sim_seconds.toFixed(1)+' 秒　予測 '+p.predictions+' 回':'';
+    if(p && frameKey!==t.id+'/'+p.frame){
+      frameKey=t.id+'/'+p.frame;
+      el('liveImage').src='/'+encodeURIComponent(t.id)+'/live.jpg?frame='+p.frame;
+    }
+    return;
+  }
+  el('monitor').hidden=true;
+  el('operation').textContent=t?.state==='failed'?'起動に失敗しました。'+t.reason:'試行を開始できます。';
+  if(following){
+    const completed=t?.state==='finished' && t.id===following ? following : el('run').value;
+    el('archive').open=true;
+    await loadArchive(completed);
+    following=null;
+  }
+}
+async function action(path, data){
+  pending=true;generation++;controls();errorMessage('');
+  try{const t=await request(path,data);pendingStart=null;connected=true;await showTrial(t);}
+  catch(error){errorMessage(error.message);}
+  finally{pending=false;controls();}
+}
+el('settings').onsubmit=event=>{
+  event.preventDefault();
+  const data={target:el('target').value,mask:el('mask').value,dx_cm:el('dx').valueAsNumber,dy_cm:el('dy').valueAsNumber};
+  const key=JSON.stringify(data);
+  if(pendingStart?.key!==key) pendingStart={key,id:requestId()};
+  action('/api/trial/start',{...data,request_id:pendingStart.id});
+};
+el('stop').onclick=()=>{if(trial) action('/api/trial/stop',{id:trial.id});};
+el('liveImage').onload=()=>{el('liveImage').hidden=false;el('loading').hidden=true;};
+el('run').onchange=selectArchive;
+async function poll(){
+  const before=generation;
+  try{
+    if(!pending){
+      const t=await request('/api/trial');
+      if(!pending && before===generation){connected=true;await showTrial(t);}
+    }
+  }catch(error){if(before===generation){connected=false;controls();el('operation').textContent='Jetsonに再接続中…';}}
+  finally{setTimeout(poll,active(trial)?450:1500);}
+}
+loadArchive(new URLSearchParams(location.search).get('run')).catch(()=>{el('archiveState').textContent='実行履歴を読み込めませんでした。';}).finally(poll);
+</script>
+</html>

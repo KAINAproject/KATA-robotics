@@ -22,6 +22,72 @@ def checked(path, checksum):
     return path
 
 
+def read_grasp_take(folder, ep, start, stop, cfg, side, codec, localize):
+    """Read a one-shot depth landmark and measured wrist/joint history across MCAP parts."""
+    session = json.loads((folder/'manifest.json').read_bytes())
+    if session['cameras'][f'wrist_{side}']['serial'] != cfg['cameras']['wrist'][f'{side}_serial']:
+        raise ValueError(f'Mismatched {side} wrist serial')
+    cal = session['cameras']['d435']['calibration']
+    if cal['recorded_depth_alignment'] != 'color':
+        raise ValueError('Expected color-aligned D435 depth')
+    segments = sorted((s for s in session['segments'] if s['episode_index']==ep), key=lambda s:s['first_timestamp_ns'])
+    origin = segments[0]['first_timestamp_ns']
+    begin = origin + round(start*1e9)
+    end = segments[-1]['last_timestamp_ns']+1 if stop is None else origin+round(stop*1e9)+1
+    hashes, frames, measured = [], {}, {}
+    depth = None
+    wrist = f'/camera/wrist/{side}/rgb'
+    for seg in segments:
+        if seg['last_timestamp_ns'] < begin or seg['first_timestamp_ns'] >= end:
+            continue
+        path = folder/seg['name']
+        checked(next(path.glob('*.mcap')),seg['sha256'])
+        hashes.append(seg['sha256'])
+        with Reader(path) as bag:
+            channels = {c.topic:c for c in bag.connections}
+            if depth is None:
+                shot = next(bag.messages([channels['/camera/center/depth/image_raw']],start=begin,stop=end), None)
+                if shot is not None:
+                    ch, stamp, raw = shot
+                    msg = codec.typestore.deserialize_cdr(raw,ch.msgtype)
+                    if stamp-begin > 400_000_000 or msg.is_bigendian or msg.encoding.lower() not in ('16uc1','mono16'):
+                        raise ValueError('Missing fresh color-aligned Z16')
+                    frame = dict(width=msg.width,height=msg.height,depth_stride=msg.step,depth_z16=msg.data,
+                                 calibration=cal,depth_scale=cal['depth_scale'])
+                    center, quality = localize(frame)
+                    depth = dict(depth_ns=stamp,center_m=center.tolist(),quality=quality,depth_mcap_sha256=seg['sha256'])
+            for ch,t,raw in bag.messages([channels[wrist],channels['/joint_states']],start=begin,stop=end):
+                if ch.topic == wrist:
+                    frames[t] = codec.deserialize_compressed_image(raw)['data']
+                else:
+                    measured[t] = codec.deserialize_joint_state(raw,KAINA_POLICY_JOINT_NAMES)['joint_positions']
+    if not frames or not measured or depth is None:
+        raise ValueError('Missing grasp observations')
+    return origin,frames,measured,dict(depth,mcaps=hashes,session=folder.name,episode=ep)
+
+
+def wrist_images(episode, stamps, recordings=Path('/recordings'), *, side='left'):
+    folder = recordings / episode['session']
+    session = json.loads((folder/'manifest.json').read_bytes())
+    hashes = episode['mcaps'] if 'mcaps' in episode else [episode['mcap_sha256']]
+    segments = [s for s in session['segments'] if s['sha256'] in hashes]
+    if len(segments) != len(hashes) or side not in ('right', 'left'):
+        raise ValueError("Unknown grasp recording or wrist")
+    codec, jpegs = Ros2CdrCodec(), {}
+    wanted = set(stamps.ravel())
+    for seg in segments:
+        part = folder / seg['name']
+        checked(next(part.glob('*.mcap')), seg['sha256'])
+        with Reader(part) as reader:
+            channel, = [c for c in reader.connections if c.topic==f'/camera/wrist/{side}/rgb']
+            for _, stamp, raw in reader.messages([channel], start=int(stamps.min()), stop=int(stamps.max())+1):
+                if stamp in wanted:
+                    jpegs[stamp] = codec.deserialize_compressed_image(raw)['data']
+    if jpegs.keys() != wanted:
+        raise ValueError(f"Missing original {side} wrist exposure in {episode['session']}")
+    return jpegs
+
+
 def aligned(stamps, times, joints):
     hi = np.searchsorted(times, stamps)
     right = np.minimum(hi,len(times)-1)
@@ -32,9 +98,41 @@ def aligned(stamps, times, joints):
     return joints[left] + ratio*(joints[right]-joints[left]), good
 
 
+def alternate_grasp_reference(takes, forward, recordings=Path('/recordings')):
+    """Recover the two actual closure orientations from measured joints at each labeled timestamp."""
+    from scipy.spatial.transform import Rotation
+    poses = []
+    for eid in ('1006','1100'):
+        take = takes[eid]
+        folder = recordings/take['session']
+        when = take['grasp_ns']
+        session = json.loads((folder/'manifest.json').read_bytes())
+        seg, = [s for s in session['segments'] if s['sha256'] in take['mcaps']
+                and s['first_timestamp_ns'] <= when <= s['last_timestamp_ns']]
+        part = folder/seg['name']
+        checked(next(part.glob('*.mcap')),seg['sha256'])
+        codec = Ros2CdrCodec()
+        with Reader(part) as bag:
+            ch, = [c for c in bag.connections if c.topic=='/joint_states']
+            rows = [(t,codec.deserialize_joint_state(msg,KAINA_POLICY_JOINT_NAMES)['joint_positions'])
+                    for _,t,msg in bag.messages([ch],start=when-50_000_000,stop=when+50_000_001)]
+        stamps, joints = zip(*rows)
+        q, valid = aligned(np.array([when]),np.array(stamps),np.array(joints))
+        if not valid[0]:
+            raise ValueError('Missing measured grasp rotation')
+        pose = forward(q[0])
+        np.testing.assert_allclose(pose[:3,3],take['grasp_xyz_m'],atol=.0001)
+        poses.append(pose)
+    other = takes['1100']
+    turn = Rotation.from_matrix(poses[1][:3,:3] @ poses[0][:3,:3].T)
+    return dict(session=other['session'],episode=other['episode'],object_xyz_m=other['center_m'],
+                grasp_xyz_m=other['grasp_xyz_m'],rotation_from_reference_xyzw=turn.as_quat().tolist(),
+                depth_ns=other['depth_ns'],grasp_ns=other['grasp_ns'],mcaps=other['mcaps'])
+
+
 def import_approaches(platform, bundle, config, library):
     sys.path.insert(0,str(platform/"tools"))
-    from reference_ee_kinematics import EE_LINKS, MODEL_SOURCE, V4_URDF, ReferenceKinematics
+    from reference_ee_kinematics import EE_LINKS, V4_URDF, ReferenceKinematics
     ref = config["reference"]
     recording = json.loads(checked(bundle/'manifest.json',ref["bundle_sha256"]).read_bytes())
     folder = platform/'data/recordings'/ref['session']
@@ -86,7 +184,8 @@ def import_approaches(platform, bundle, config, library):
                             images[name][stamp] = bytes(codec.deserialize_compressed_image(payload)['data'])
     times = np.array(sorted(measured),dtype=np.int64)
     joints = np.array([measured[t] for t in times])
-    kin = ReferenceKinematics()
+    contract = library.parent / "foxglove/src/model.ts"
+    kin = ReferenceKinematics(contract=contract)
     kin.require_calibration_frame(config['ee_frame'])
     with np.load(checked(bundle/'trajectory.npz',recording['sha256']['trajectory.npz'])) as data:
         replay = data['commands']
@@ -115,7 +214,7 @@ def import_approaches(platform, bundle, config, library):
                        replay_xyz_m=kin.forward_xyz(path,link).round(9).tolist(), wrist_sha256=digest(wrist))
         result = dict(session=ref['session'],episode=ref['episode'],fps=ref['fps'],ee_frame=kin.root_frame,
                       reference_sha256=ref['bundle_sha256'], visual_grasps_sha256=annotation['annotation_sha256'],
-                      urdf_sha256=digest(V4_URDF),joint_contract_sha256=digest(MODEL_SOURCE),grasps=rows)
+                      urdf_sha256=digest(V4_URDF),joint_contract_sha256=digest(contract),grasps=rows)
         manifest = out/'manifest.json'
         manifest.write_text(json.dumps(result,sort_keys=True,allow_nan=False)+'\n')
         checksum = digest(manifest)

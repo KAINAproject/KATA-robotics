@@ -1,0 +1,66 @@
+{
+  "session": "CupAndYakan12_12",
+  "episode": 2,
+  "source_topic": "/joint_states",
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "mount_sha256": "0e145ac0bf7bc3c9033f2dd9013e719b66130fb05cf44542b21cd77af248d17b",
+  "landmark": "rim_center",
+  "observations": [
+    {
+      "source_frame": 4450,
+      "depth_stamp_ns": 1797067869792767307,
+      "capture_ns": 1797067869697763328,
+      "mcap_sha256": "81e46d6b576234d87dbbafd54757e713742b22e3542cdb97d662da75e2323f26",
+      "rim_xyz_m": [
+        0.31206543,
+        0.407243998,
+        -0.368371636
+      ],
+      "radius_m": 0.0635371033880181,
+      "rim_points": 909,
+      "rim_sectors": 10
+    },
+    {
+      "source_frame": 4800,
+      "depth_stamp_ns": 1797067876812189115,
+      "capture_ns": 1797067876764788736,
+      "mcap_sha256": "81e46d6b576234d87dbbafd54757e713742b22e3542cdb97d662da75e2323f26",
+      "rim_xyz_m": [
+        0.311975422,
+        0.404320516,
+        -0.368353099
+      ],
+      "radius_m": 0.06263213538207994,
+      "rim_points": 553,
+      "rim_sectors": 8
+    },
+    {
+      "source_frame": 5156,
+      "depth_stamp_ns": 1797067883925719708,
+      "capture_ns": 1797067883865171712,
+      "mcap_sha256": "81e46d6b576234d87dbbafd54757e713742b22e3542cdb97d662da75e2323f26",
+      "rim_xyz_m": [
+        0.312679802,
+        0.407344682,
+        -0.36852929
+      ],
+      "radius_m": 0.06365765935776506,
+      "rim_points": 862,
+      "rim_sectors": 11
+    }
+  ],
+  "example": {
+    "source_frame": 5156,
+    "ee_from_rim_m": [
+      -0.056048891,
+      0.096042563,
+      0.197533202
+    ],
+    "ee_quaternion_xyzw": [
+      -0.043504287,
+      0.992223351,
+      -0.097016239,
+      -0.064715137
+    ]
+  }
+}

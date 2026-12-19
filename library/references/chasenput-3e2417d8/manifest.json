@@ -1,0 +1,26 @@
+{
+  "session": "chasenput",
+  "session_id": "20261218T012132Z-c5acb5fa",
+  "episode": 8,
+  "recording_manifest_sha256": "c8b3f5eb2d990676b3e0924179a5c02e59fbe0f7a3b240a6fb494386399c653d",
+  "parts": [
+    "3e2417d842f108d526c3e0f20b8826fa1c4eb9956088f56dbfc9c7c334b4e43a"
+  ],
+  "origin_ns": 1797557127718623525,
+  "last_timestamp_ns": 1797557156871894887,
+  "fps": 50,
+  "frames": 1459,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 2911,
+  "first_joint_ns": 1797557127767778003,
+  "last_joint_ns": 1797557156868667166,
+  "max_gap_ns": {
+    "/joint_states": 38323714
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "4542a3cd134724f56f296c119636043e25ebe8e7ab05975872bed0076912a1e3"
+  }
+}

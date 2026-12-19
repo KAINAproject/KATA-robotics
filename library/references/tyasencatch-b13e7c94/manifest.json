@@ -1,0 +1,27 @@
+{
+  "session": "tyasencatch",
+  "session_id": "b13e7c94-4200-4cfc-9205-d3b103ee94a7",
+  "episode": 0,
+  "recording_manifest_sha256": "ac033ba312f6ae2a52769ad65cfe466f49cea923cc51bd2fce2a87910f059b04",
+  "source_file": "b13e7c94-4200-4cfc-9205-d3b103ee94a7/teaching/tyasencatch.mcap",
+  "parts": [
+    "1e412b25f73f865577340d65fb740cbdbbd41d002cdefb69cdc228210327cfdf"
+  ],
+  "origin_ns": 1796899576549164547,
+  "last_timestamp_ns": 1796899600224461334,
+  "fps": 50,
+  "frames": 1185,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 2367,
+  "first_joint_ns": 1796899576563353620,
+  "last_joint_ns": 1796899600217706067,
+  "max_gap_ns": {
+    "/joint_states": 16756392
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "bc01606594219fb84996913269c0556224579ed0291ad94f790d7e28ec33a1ce"
+  }
+}

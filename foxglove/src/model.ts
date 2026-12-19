@@ -60,11 +60,11 @@ const V4_POLICY_JOINT_SIGNS: Record<string, number> = {
   "R_shoulder_2_Revolute-17": -1,
   "R_upper_arm_Revolute-18": -1,
   "R_elbow_Revolute-19": -1,
+  "R_forearm_Revolute-20": -1,
   "R_wrist_Revolute-29": -1,
   "R_thumb_CM_v5-v1_Revolute-31": -1,
   "Base_link-v1_Revolute-22": -1,
   "L_shoulder_1_Revolute-23": -1,
-  "L_forearm_Revolute-27": -1,
   "L_wrist_Revolute-50": -1,
   "L_handbase_v5-v2_Revolute-51": -1,
 };
@@ -173,7 +173,16 @@ export class Kinematics {
 // AnchorReplay's local X points forward along the work surface. The GLB's local X is its 900 mm width.
 const deskModelToAnchor = new Matrix4().makeRotationZ(Math.PI / 2);
 export function deskPoseFromAnchor(anchor: number[][]): Matrix4 {
-  return new Matrix4().fromArray(anchor.flat()).transpose().multiply(deskModelToAnchor);
+  const pose = new Matrix4().fromArray(anchor.flat()).transpose().multiply(deskModelToAnchor);
+  // Slide the rear rim horizontally up to the misumi_flame upright. Its CAD
+  // section at tabletop height spans x [-50, 50], y [0, 100] mm.
+  const width = new Vector3().setFromMatrixColumn(pose, 0);
+  const forward = new Vector3(width.y, -width.x, 0).normalize();
+  const pillarFront = 0.05 * Math.abs(forward.x) + Math.max(0, 0.10 * forward.y);
+  const rimTop = new Vector3(0, 0.30, 0).applyMatrix4(pose);
+  const rimBottom = new Vector3(0, 0.30, -0.025).applyMatrix4(pose);
+  const shift = pillarFront - Math.min(forward.dot(rimTop), forward.dot(rimBottom));
+  return pose.setPosition(new Vector3().setFromMatrixPosition(pose).addScaledVector(forward, shift));
 }
 
 // Robot coordinates: aim toward the hands above the mat, viewed from the front right.

@@ -21,6 +21,20 @@ from training.wrist_dp.cache_cupmovev3_umi_servo import ENCODER
 from training.wrist_dp.grasp_mask import KettleMask
 
 
+def recorded_tool_masks(camera, name, spec, case, indices, hand):
+    model = KettleMask().cuda().eval()
+    path = taught.checked(taught.ROOT / (name + "-mask.pt"), spec["mask_sha256"])
+    model.load_state_dict(torch.load(path, weights_only=True, map_location="cpu")["model"])
+    images = []
+    for index in indices:
+        start, end = case["offsets"][index:index+2]
+        bgr = camera.decode(case["jpegs"][start:end].tobytes(), hand)
+        images.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    rgb = torch.from_numpy(np.stack(images)).cuda().permute(0,3,1,2)
+    with torch.autocast("cuda", dtype=torch.float16):
+        return (model(rgb) > 0).cpu().numpy()
+
+
 def audit_cup(directory, step, name, config, results, solver):
     spec = config["grasps"][name]
     side = spec["side"]
@@ -172,6 +186,29 @@ def main(directory):
                 measured_stamps, measured_xyz = data["settling_stamps_ns"], data["settling_xyz_m"]
                 offsets = data["settling_offsets"]
         n = stats["predictions"]
+        if spec.get("action_target") == "final_grasp_xyz_in_latest_palm":
+            from kata.trajectory.grasp_path import GraspPolicies, measured_grasp_pose
+            case = taught.arrays(spec["wrist_path"],spec["wrist_sha256"])
+            indices = np.searchsorted(case["stamps"],stamps)
+            np.testing.assert_array_equal(case["stamps"][indices],stamps)
+            assert local.shape==(n,1,3) and root.shape==(n,1,4,4) and stats["termination"]["converged"]
+            latest = np.stack([solver.forward(q)[hand] for q in case["joints"][indices[:,1]]])
+            xyz = np.einsum("nij,nj->ni",latest[:,:3,:3],local[:,0])+latest[:,:3,3]
+            np.testing.assert_allclose(root[:,0,:3,3],xyz,atol=1e-7)
+            attitude = measured_grasp_pose(config,spec,solver,hand)[:3,:3]
+            np.testing.assert_allclose(root[:,0,:3,:3],np.broadcast_to(attitude,(n,3,3)),atol=1e-7)
+            actual = np.stack([solver.forward(q)[hand] for q in targets])
+            assert np.max(np.linalg.norm(actual[:,:3,3]-applied[:,:3,3],axis=1))<=config["ik"]["position_tolerance_m"]
+            shot = stats["fixed_"+name]
+            assert shot["monotonic_ns"] < stamps[0,0] and shot["landmark"]==spec["recorded_depth"]["landmark"]
+            tick = n//2
+            masks = recorded_tool_masks(camera, name, spec, case, indices[tick], hand)
+            palms = np.stack([solver.forward(q)[hand] for q in case["joints"][indices[tick]]])
+            policies = GraspPolicies(visual,settings,config["encoder_sha256"])
+            centers = np.repeat([shot["xyz_m"]], len(masks), axis=0)
+            np.testing.assert_allclose(policies.predict_masks(config,name,masks,palms,bowl_xyz=centers),local[tick],atol=.002)
+            np.testing.assert_array_equal(commands[-1],stats["outputs"]["last_motion_receipt"]["command"])
+            continue
         movement_count = n-1 if guided else n
         np.testing.assert_array_equal(frames, np.arange(spec["start_frame"],spec["start_frame"]+n))
         assert local.shape == (n,10,6) and commands.shape == (movement_count,38) and root.shape == (n,10,4,4)
@@ -222,25 +259,28 @@ def main(directory):
             np.testing.assert_array_equal(measured_stamps[offsets[1:]-1], clock)
             raw_idx = np.searchsorted(case["stamps"],measured_stamps)
             np.testing.assert_array_equal(case["stamps"][raw_idx],measured_stamps)
-            recorded_xyz = np.stack([solver.forward(q)[hand,:3,3] for q in case["joints"][raw_idx]])
+            recorded_poses = np.stack([solver.forward(q)[hand] for q in case["joints"][raw_idx]])
+            recorded_xyz = recorded_poses[:,:3,3]
             np.testing.assert_allclose(recorded_xyz,measured_xyz,atol=1e-8)
-            inside = np.linalg.norm(recorded_xyz-spec["grasp_xyz_m"],axis=1) <= rules["settled_radius_m"]
             exits = []
             for tick,stop_offset in enumerate(offsets[1:]):
                 end = stop_offset-1
-                if corrections[tick] > rules["prediction_translation_m"] or end < 2:
+                if end < 2:
                     continue
                 # The shortest admissible recent measured window also has the smallest diameter.
                 begin = min(end-2, np.searchsorted(measured_stamps,clock[tick]-round(rules["settled_seconds"]*1e9),side="right")-1)
-                if begin < 0 or not inside[begin:end+1].all():
+                if begin < 0:
                     continue
                 window = recorded_xyz[begin:end+1]
+                rotation = recorded_poses[begin:end+1,:3,:3]
+                angles = Rotation.from_matrix((rotation[:,None] @ rotation[None,:].swapaxes(-1,-2)).reshape(-1,3,3))
                 if (np.max(np.diff(measured_stamps[begin:end+1])) <= round(2e9/config["reference"]["fps"])
+                        and angles.magnitude().max() <= np.deg2rad(1)
                         and np.max(np.linalg.norm(window[:,None]-window[None,:],axis=2)) <= rules["settled_spread_m"]):
                     exits.append(tick)
             assert exits == [n-1] and np.flatnonzero(logged_converged).tolist() == exits
             stop = stats["termination"]
-            assert stop["reason"] == "converged" and stop["observed_ns"] == int(clock[-1])
+            assert stop["reason"] == "stationary" and stop["observed_ns"] == int(clock[-1])
             assert stop["observed_frame"] == int(frames[-1]) and stop["rejoin_frame"] == spec["grasp_frame"]
         relative = np.linalg.inv(latest)[:,None] @ root
         np.testing.assert_allclose(relative[:,:,:3,3], local[:,:,:3], atol=1e-7)
@@ -255,15 +295,7 @@ def main(directory):
             bounds = [case["offsets"][i:i+2] for i in indices[tick]]
             masks = cup_masks(WristMasks(),[case["jpegs"][a:b].tobytes() for a,b in bounds],hand)
         else:
-            mask_model = KettleMask().cuda().eval()
-            mask_model.load_state_dict(torch.load(taught.ROOT/(name+"-mask.pt"), weights_only=True, map_location="cpu")["model"])
-            masks = []
-            for i in indices[tick]:
-                a, b = case["offsets"][i:i+2]
-                bgr = camera.decode(case["jpegs"][a:b].tobytes(), hand)
-                rgb = torch.from_numpy(cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)).cuda().permute(2,0,1)[None]
-                with torch.autocast("cuda", dtype=torch.float16):
-                    masks.append((mask_model(rgb)[0] > 0).cpu().numpy())
+            masks = recorded_tool_masks(camera, name, spec, case, indices[tick], hand)
         assert masks[-1].any()
         camera_key = "wrist_"+side
         encoder = nn.Sequential(visual.key_transform_map[camera_key], visual.key_model_map[camera_key])

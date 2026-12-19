@@ -89,7 +89,7 @@ test("mode switches and pending loads honor the current observation and panel li
     assert.ok(new Vector3(0,0,1).applyQuaternion(model.quaternion).distanceTo(new Vector3(1,0,0)) < 1e-8);
     assert.match(status, /手首から推定/);
     layer.setObjects([{...cup, orientation_xyzw:[0,0,0,0]}]);
-    assert.equal(model.quaternion.w, 1);
+    assert.ok(Math.abs(model.quaternion.w - q[3]) < 1e-8, "invalid orientation keeps the previous attitude");
     layer.setObjects([cup]);
     assert.match(status, /姿勢は未推定/);
     layer.setMode("markers");
@@ -111,6 +111,99 @@ test("mode switches and pending loads honor the current observation and panel li
   }
   await tick();
   assert.equal(layer.markers.children.length, 0);
+});
+
+test("the kettle GLB rotates about its measured body, including the first asynchronous load", async () => {
+  const spec = require("../../library/operator-tools/catalog.json").kettle;
+  const xy = .112 / (spec.body_radii_m[0] + spec.body_radii_m[1]);
+  const scales = [xy, xy, .049 / spec.body_radii_m[2]];
+  const anchor = spec.body_center_m.map((v, i) => v * scales[i]);
+  const obj = {
+    id: "kettle", label: "やかん", landmark: "body_center", position_m: [.553294782, .237785518, -.342805230],
+    bounds_m: [[.497, .181, -.392], [.610, .294, -.294]],
+    model_size_m: spec.size_m.map((v, i) => v * scales[i]), model_anchor_m: anchor,
+  };
+  const model = await loadTool(toolFor(obj));
+  const centered = placeTool(model, { ...obj, position_m: [0, 0, 0], model_anchor_m: undefined }, observedBounds(obj));
+  centered.updateMatrixWorld(true);
+  const bodyInAsset = centered.children[0].worldToLocal(new Vector3(...anchor));
+  global.document = { createElement: () => ({
+    getContext: () => ({ measureText: () => ({ width: 90 }), fillRect() {}, fillText() {} }),
+  }) };
+  let status;
+  const layer = new ObservationLayer(() => {}, msg => { status = msg; });
+  try {
+    layer.setMode("models");
+    layer.setObjects([obj]);
+    const group = layer.markers.children[0];
+    for (let i = 0; i < 50 && group.children.length < 3; i++)
+      await new Promise(resolve => setImmediate(resolve));
+    const instance = group.children[2];
+    assert.ok(instance);
+    for (const q of [undefined, [.5, .5, .5, .5]]) {
+      layer.setObjects([{ ...obj, orientation_xyzw: q }]);
+      group.updateMatrixWorld(true);
+      const body = instance.children[0].localToWorld(bodyInAsset.clone());
+      assert.ok(body.distanceTo(new Vector3(...obj.position_m)) < 1e-8);
+      assert.equal(group.children[0].visible, true, "the depth landmark stays visible on the GLB");
+      assert.equal(group.children[2], instance);
+    }
+    assert.match(status, /注ぎ口の向きは未確定/);
+    layer.setObjects([{ ...obj, orientation_xyzw: [.5,.5,.5,.5], orientation_constraint: "full", orientation_source: "depth_spout" }]);
+    assert.doesNotMatch(status, /未確定|未計測/);
+    const edge = layer.visuals[0].outlines[0];
+    assert.equal(edge.material.color.getHex(), 0x44ef83);
+    const original = edge.parent.material;
+    for (const partial of [{ orientation_xyzw: [0,0,0,1], orientation_constraint: "ambiguous" }, {},
+                           { orientation_source: "last_seen", orientation_constraint: "full", orientation_xyzw: [0,0,0,1] }]) {
+      layer.setObjects([{ ...obj, ...partial }]);
+      assert.deepEqual(instance.quaternion.toArray(), [.5,.5,.5,.5]);
+      assert.equal(edge.material.color.getHex(), 0xffd54a);
+      assert.equal(edge.parent.material, original);
+    }
+    layer.setObjects([{ ...obj, orientation_xyzw: [0,0,0,1], orientation_constraint: "full", orientation_source: "depth_spout" }]);
+    assert.equal(edge.material.color.getHex(), 0x44ef83);
+    assert.equal(instance.quaternion.w, 1);
+    assert.equal(group.children[2], instance);
+  } finally {
+    layer.dispose();
+    disposeTool(model);
+    delete global.document;
+  }
+});
+
+test("lost positions turn red while visible positions with unknown headings stay yellow", async () => {
+  global.document = { createElement: () => ({
+    getContext: () => ({ measureText: () => ({ width: 90 }), fillRect() {}, fillText() {} }),
+  }) };
+  const layer = new ObservationLayer(() => {}, () => {});
+  try {
+    const tools = ["tea_cloth", "tea_whisk", "kettle", "black_bowl", "tea_bowl"].map(id =>
+      ({ ...cup, id, label: id, position_source: "observed", orientation_constraint: "ambiguous" }));
+    layer.setObjects(tools);
+    assert.equal(layer.markers.children.length, tools.length);
+    layer.setObjects(tools.map((o, i) => ({ ...o, position_source:
+      ["last_seen", "hand_estimate", "last_estimate", "observed", "observed"][i],
+      position_recognized: i === 3 ? false : undefined })));
+    for (let i = 0; i < 80 && layer.visuals.some(v => !v.model); i++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(layer.visuals.map(v => v.outlines[0].material.color.getHex()),
+      [0xff4848, 0xff4848, 0xff4848, 0xff4848, 0xffd54a]);
+    assert.equal(layer.markers.children.length, tools.length);
+    layer.setMode("markers");
+    layer.setObjects(tools.map(o => ({ ...o, position_recognized: false })));
+    assert.equal(layer.markers.children.length, tools.length);
+    for (const view of layer.visuals) {
+      assert.equal(view.outlines[0].material.color.getHex(), 0xff4848);
+      for (const item of view.glyph.children) assert.equal(item.material.color.getHex(), 0xff4848);
+    }
+    layer.setObjects(tools);
+    assert.ok(layer.visuals.every(v => v.outlines[0].material.color.getHex() === 0xffd54a));
+    layer.setObjects(tools.map(o => ({ ...o, orientation_xyzw: [0,0,0,1], orientation_constraint: "full" })));
+    assert.ok(layer.visuals.every(v => v.outlines[0].material.color.getHex() === 0x44ef83));
+  } finally {
+    layer.dispose();
+    delete global.document;
+  }
 });
 
 test("layout state restores independent cloud and object choices, including old layouts", () => {

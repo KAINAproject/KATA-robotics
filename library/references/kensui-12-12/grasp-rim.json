@@ -1,0 +1,65 @@
+{
+  "session": "Kensui12_12",
+  "episode": 0,
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "mount_sha256": "0e145ac0bf7bc3c9033f2dd9013e719b66130fb05cf44542b21cd77af248d17b",
+  "landmark": "rim_center",
+  "observations": [
+    {
+      "source_frame": 100,
+      "capture_ns": 1797068540328175360,
+      "depth_stamp_ns": 1797068540359700093,
+      "mcap_sha256": "23ec6c9fa3b1f9825c0c2abba06b700ecb17864e120de0c3fe5a319768f86176",
+      "rim_xyz_m": [
+        0.3543057964364464,
+        0.33640060451538606,
+        -0.3709971010684967
+      ]
+    },
+    {
+      "source_frame": 145,
+      "capture_ns": 1797068541228225536,
+      "depth_stamp_ns": 1797068541262038815,
+      "mcap_sha256": "23ec6c9fa3b1f9825c0c2abba06b700ecb17864e120de0c3fe5a319768f86176",
+      "rim_xyz_m": [
+        0.3535689310137277,
+        0.33583245497312253,
+        -0.37031617760658264
+      ]
+    },
+    {
+      "source_frame": 180,
+      "capture_ns": 1797068541928269568,
+      "depth_stamp_ns": 1797068541962005995,
+      "mcap_sha256": "23ec6c9fa3b1f9825c0c2abba06b700ecb17864e120de0c3fe5a319768f86176",
+      "rim_xyz_m": [
+        0.3544785900151892,
+        0.3363199548467299,
+        -0.3710930049419403
+      ]
+    },
+    {
+      "source_frame": 204,
+      "capture_ns": 1797068542494973696,
+      "depth_stamp_ns": 1797068542529480011,
+      "mcap_sha256": "23ec6c9fa3b1f9825c0c2abba06b700ecb17864e120de0c3fe5a319768f86176",
+      "rim_xyz_m": [
+        0.3531291329742346,
+        0.33596016622402103,
+        -0.37051650881767273
+      ]
+    },
+    {
+      "source_frame": 230,
+      "capture_ns": 1797068542961659392,
+      "depth_stamp_ns": 1797068542996835789,
+      "mcap_sha256": "23ec6c9fa3b1f9825c0c2abba06b700ecb17864e120de0c3fe5a319768f86176",
+      "rim_xyz_m": [
+        0.3532161353477379,
+        0.3361838389280778,
+        -0.3707493245601654
+      ]
+    }
+  ],
+  "source_topic": "/joint_states"
+}

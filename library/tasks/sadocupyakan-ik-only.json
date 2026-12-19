@@ -1,0 +1,95 @@
+{
+  "id": "sadocupyakan-ik-only",
+  "name": "かっぷとやかん IKのみ",
+  "steps": [
+    {
+      "skill": "observe-anchor",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "region": "right",
+        "cup_detector": "sam3"
+      }
+    },
+    {
+      "skill": "plan-reference",
+      "profile": "sadocupyakan-v2"
+    },
+    {
+      "skill": "verify-anchor",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "cup_detector": "sam3"
+      }
+    },
+    {
+      "skill": "reference-home-v1",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "phase": "start"
+      }
+    },
+    {
+      "skill": "verify-anchor",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "cup_detector": "sam3"
+      }
+    },
+    {
+      "skill": "approach-cup-ik",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "right",
+        "ik_only": true,
+        "live_thumb_mpa_rad": 0.3153330087661743
+      }
+    },
+    {
+      "skill": "carry-cup-ik",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "right",
+        "ik_only": true
+      }
+    },
+    {
+      "skill": "replay-reference",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "segment": "kettle"
+      }
+    },
+    {
+      "skill": "observe-anchor",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "region": "handover",
+        "cup_detector": "sam3"
+      }
+    },
+    {
+      "skill": "approach-cup-ik",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "left",
+        "ik_only": true,
+        "live_thumb_mpa_rad": -0.41745245456695557
+      }
+    },
+    {
+      "skill": "carry-cup-ik",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "side": "left",
+        "ik_only": true
+      }
+    },
+    {
+      "skill": "reference-home-v1",
+      "profile": "sadocupyakan-v2",
+      "args": {
+        "phase": "return"
+      }
+    }
+  ]
+}

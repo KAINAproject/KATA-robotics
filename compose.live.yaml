@@ -1,4 +1,7 @@
 x-usb-camera: &usb-camera
+  # Keep capture, RGB streaming and detector warmup out of the Qwen load.
+  depends_on: &after-preload
+    task-understanding: {condition: service_healthy}
   pull_policy: never
   network_mode: none
   restart: on-failure
@@ -9,6 +12,7 @@ x-usb-camera: &usb-camera
   device_cgroup_rules: ["c 189:* rmw", "c 81:* rmw"]
 
 x-wrist-camera: &wrist-camera
+  depends_on: *after-preload
   image: kata-reference-ik:v1
   pull_policy: never
   init: true
@@ -22,22 +26,49 @@ x-wrist-camera: &wrist-camera
   entrypoint: ["python", "-m", "kata.wrist_camera"]
 
 services:
+  qwen-model:
+    # Yield to the desktop under contention without capping inference threads.
+    entrypoint: ["/usr/bin/ionice", "-c", "2", "-n", "7", "/usr/bin/nice", "-n", "10", "/bin/ollama"]
+    command: ["serve"]
+    cpu_shares: 256
+    environment:
+      # On Thor the host model buffer (~13 GiB) otherwise needs a single
+      # pinned allocation from the same driver that serves the display.
+      GGML_CUDA_NO_PINNED: "1"
+    volumes:
+      - qwen-cuda-cache:/root/.nv/ComputeCache
   camera-replay:
     profiles: [recorded-only]
   foxglove:
     volumes:
+      - teaching-telemetry:/teaching-telemetry
       - camera-frames:/dev/shm:ro
   d435:
     <<: *usb-camera
-    image: kata-camera-d435:aa85055d1e4a
+    image: kata-d435-live:v1
+    build: {context: ., dockerfile: docker/d435-live.Dockerfile}
     environment:
       KAINA_SHARED_MEMORY_NAME: kaina_d435_frames
       KAINA_RGBD_WIDTH: 1280
       KAINA_RGBD_HEIGHT: 720
       KAINA_SHARED_MEMORY_RING_SLOTS: 16
       KAINA_IMAGE_CROP_BOTTOM: 0.9
+  d435-zenoh:
+    image: kata-d435-zenoh:v1
+    build: {context: ., dockerfile: docker/d435-zenoh.Dockerfile}
+    pull_policy: never
+    init: true
+    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    restart: unless-stopped
+    networks: [controller]
+    volumes:
+      - camera-frames:/dev/shm:ro
+      - ./library/profiles:/kata/library/profiles:ro
+    depends_on:
+      d435: {condition: service_started}
   gemini:
     <<: *usb-camera
+    profiles: [gemini]
     image: kata-camera-gemini336:a4169543ec28
     environment:
       KAINA_SHARED_MEMORY_NAME: kaina_gemini336_frames
@@ -53,11 +84,19 @@ services:
     <<: *wrist-camera
     command: ["right"]
   task-understanding:
+    # Initialize the wrist CUDA models before loading Qwen into shared RAM.
+    depends_on:
+      wrist-dp: {condition: service_healthy}
+    healthcheck:
+      start_period: 30m
     environment: {KATA_MODE: live}
   executor:
     environment: {KATA_MODE: live}
   wrist-dp:
     environment: {KATA_MODE: live}
+    command: ["--port", "8081", "--grasp-profile", "/kata/library/profiles/sadocomplete.json", "--grasp-task", "/kata/library/tasks/sadocompletev3.1.json"]
+    volumes:
+      - ./library/tasks:/kata/library/tasks:ro
   reference-ik:
     environment: {KATA_MODE: live}
   robot-io:
@@ -65,21 +104,47 @@ services:
     networks:
       controller: {gw_priority: 1}
       motion: {}
-  perception:
+  robot-power:
     volumes:
+      - teaching-telemetry:/teaching-telemetry
+    image: kata-robot-power:v1
+    build: {context: ., dockerfile: docker/robot-power.Dockerfile}
+    pull_policy: never
+    init: true
+    user: "${KATA_UID:-1000}:${KATA_GID:-1000}"
+    restart: unless-stopped
+    networks:
+      controller: {gw_priority: 1}
+      operator: {}
+    environment:
+      KATA_CONTROLLER_FOXGLOVE_URL: "${KATA_CONTROLLER_FOXGLOVE_URL:-ws://192.168.11.2:8765}"
+      KATA_ARM_LOW_V: "${KATA_ARM_LOW_V:-36.0}"
+      KATA_HAND_LOW_V: "${KATA_HAND_LOW_V:-11.0}"
+  perception:
+    networks: [vision, language]
+    volumes:
+      - teaching-telemetry:/teaching-telemetry
+      - ./foxglove/models:/teaching-assets/models:ro
+      - ./foxglove/src/assets:/teaching-assets/assets:ro
       - camera-frames:/dev/shm
     environment: {KATA_MODE: live}
     depends_on:
       d435: {condition: service_started}
-      gemini: {condition: service_started}
       wrist-left: {condition: service_started}
       wrist-right: {condition: service_started}
 networks:
   controller: {}
 volumes:
+  qwen-cuda-cache: {}
   camera-frames:
     driver: local
     driver_opts:
       type: tmpfs
       device: tmpfs
       o: size=1g,mode=1777
+
+  teaching-telemetry:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=64m,mode=1777

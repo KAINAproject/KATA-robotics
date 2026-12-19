@@ -9,7 +9,7 @@ from contextlib import closing
 from hashlib import sha256 as image_digest
 import json
 import zlib
-from kata.modules import serve
+from kata.modules import MODE, serve
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -50,6 +50,8 @@ class CupMoveUmiService:
         self.grasps = GraspPolicies(self.visual, self.config, manifest['encoder_sha256'])
         self.cup_picks = CupPickPolicies()
         self.preloaded_cups = {}
+        self.preloaded_grasps = {}
+        self.preloaded_pickups = {}
         self.cache = OrderedDict()
         self.lock = Lock()
         self.identity = dict(name=NAME, task='cupmovev3', schema=SCHEMA, action_steps=1, seed=INFERENCE_SEED, requires_visible_cup=True,
@@ -63,7 +65,9 @@ class CupMoveUmiService:
         self._worker.shutdown(cancel_futures=True)
 
     def health(self):
-        return dict(status='ok', preloaded_cups=self.preloaded_cups, **self.identity)
+        return dict(status='ok', preloaded_cups=self.preloaded_cups, preloaded_grasps=self.preloaded_grasps,
+                    preloaded_pickups=self.preloaded_pickups,
+                    **self.identity)
 
     def reset(self):
         with self.lock:
@@ -127,13 +131,49 @@ class CupMoveUmiService:
     def prepare_grasp(self, config, target):
         self._worker.submit(self.grasps.prepare, config, target).result()
 
-    def preload_cups(self, profile):
+    def preload_grasps(self, profile, task_path=None):
         from kata import taught
-        config = json.loads(profile.read_bytes())
+        base = json.loads(profile.read_bytes())
+        if task_path is not None:
+            task = json.loads(task_path.read_bytes())
+            if task["profile"] != profile.stem:
+                raise ValueError("Grasp preload task and profile differ")
+            base["grasps"]["kettle"]["live_checkpoint"].update(task["live_kettle_checkpoint"])
+            for key in ("right_cup_dp3", "kettle_dp3", "left_cup_dp3", "chakin_dp3", "chasen_dp3", "caddy_dp3"):
+                if MODE != "live" or not (rule := task.get(key)):
+                    continue
+                from kata.trajectory.chasen_model import infer
+                state = np.zeros(3, np.float32) if rule.get("table_xy") in ("cup_pose", "ee_xyz") else None
+                self._worker.submit(infer, rule, np.zeros((2,1024,3), np.float32),
+                                    origin=np.zeros(3), measured_state=state).result()
+                self.preloaded_grasps[key] = rule["sha256"]
+                if "closure" in rule:
+                    extra = {}
+                    if rule["closure"].get("output") == "absolute_command":
+                        pose = [0., 0., 0., 1., 0., 0., 0., 1., 0.]
+                        extra = dict(measured_state=pose + [0.] * 19, base_pose=pose)
+                    self._worker.submit(infer, rule, np.zeros((2,1024,3), np.float32),
+                                        origin=np.zeros(3), closure=True, **extra).result()
+                    self.preloaded_grasps[key + "_closure"] = rule["closure"]["sha256"]
+                if "pregrasp" in rule:
+                    self._worker.submit(infer, rule, np.zeros((2,1024,3), np.float32),
+                                        origin=np.zeros(3), pregrasp=True).result()
+                    self.preloaded_grasps[key + "_pregrasp"] = rule["pregrasp"]["sha256"]
+        config = taught.grasp_profile(base, MODE)
         for name, spec in config['grasps'].items():
-            if spec['policy'] == 'cup_path' and (taught.ROOT/(name+'-path.pt')).is_file():
-                self.prepare_grasp(config, name)
+            is_cup = spec['policy'] == 'cup_path'
+            if 'checkpoint_file' not in spec and not (is_cup and taught.grasp_checkpoint(name, spec).is_file()):
+                continue
+            self.prepare_grasp(config, name)
+            self.preloaded_grasps[name] = spec['checkpoint_sha256']
+            if is_cup:
                 self.preloaded_cups[name] = spec['checkpoint_sha256']
+        if MODE == "live" and (pin := config.get("live_bowl_policy_sha256")):
+            from kata.pickup import pickup_model
+            for name in taught.bowl_policy(pin)["pickups"]:
+                pickup, deployment = pickup_model(config, name, mode=MODE)
+                self.prepare_grasp(pickup, deployment["target"])
+                self.preloaded_pickups[name] = deployment["checkpoint_sha256"]
 
     def predict_grasp(self, config, target, observation, palms):
         return self._worker.submit(self.grasps.predict, config, target, observation, palms).result()
@@ -191,6 +231,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--grasp-profile', type=Path)
+    parser.add_argument('--grasp-task', type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--port', type=int)
     mode.add_argument('--check', action='store_true')
@@ -205,7 +246,7 @@ def main():
     with closing(CupMoveUmiService(args.bundle)) as policy:
         from kata.trajectory.wrist_dp import WristDP
         if args.grasp_profile:
-            policy.preload_cups(args.grasp_profile)
+            policy.preload_grasps(args.grasp_profile, args.grasp_task)
         serve(WristDP(policy, args.bundle), args.port, max_request_bytes=64 * 1024 * 1024)
 
 

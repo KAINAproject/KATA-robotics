@@ -1,5 +1,6 @@
 """Private HTTP protocol for skill services. Requests use a run ID and numbered artifacts."""
 from contextlib import contextmanager
+from collections import deque
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import signal
 from threading import Event, Thread
+import time
 from uuid import UUID
 
 from .detection import RunSignal, TargetNotDetected
@@ -17,6 +19,7 @@ from .skill_dialog import SkillDialogs
 RUNS = Path(os.environ.get("KATA_RUNS", "/runs"))
 MODE = os.environ.get("KATA_MODE", "recorded")
 SKILL_SERVICES = {
+    "task-understanding": "http://task-understanding:8080",
     "robot-io": "http://robot-io:8080",
     "perception": "http://perception:8080",
     "trajectory/reference-ik": "http://reference-ik:8080",
@@ -35,9 +38,51 @@ def write(path, data):
 
 
 def run_dir(job):
+    # In-process model rehearsals keep their synthetic receipts and previews private.
+    scratch = getattr(job, "artifact_directory", None)
+    if scratch is not None:
+        return scratch
     if job["mode"] != MODE:
         raise ValueError("Run mode differs from service mode")
     return RUNS / str(UUID(job["run_id"]))
+
+
+def log_recognition(job, target, phase, event, message, *, subject=None, **details):
+    if subject:
+        message = f"{subject}：{message}"
+        if event == "qwen_started":
+            details["subject"] = subject
+    row = dict(run_id=job["run_id"], step=job["step"], target=target, phase=phase, event=event,
+               time_ns=time.time_ns(), message=message, **details)
+    filename = "kensui-recognition.jsonl" if target == "kensui" else "tool-recognition.jsonl"
+    with (run_dir(job) / filename).open("a") as stream:
+        stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+    print(f'D435 [{job["run_id"]} / {phase}] {message}', flush=True)
+
+
+def log_kensui(job, phase, event, message, **details):
+    log_recognition(job, "kensui", phase, event, message, **details)
+
+
+def recognition_position(shot):
+    return {k:shot[k] for k in ("xyz_m", "measured_xyz_m", "height_source", "source") if k in shot}
+
+
+def _recognition_rows(path):
+    try:
+        with path.open("rb") as stream:
+            return [json.loads(line) for line in deque(stream, maxlen=128) if line.endswith(b"\n")]
+    except FileNotFoundError:
+        return []
+
+
+def kensui_history(directory):
+    return _recognition_rows(directory / "kensui-recognition.jsonl")
+
+
+def recognition_history(directory):
+    rows = kensui_history(directory) + _recognition_rows(directory / "tool-recognition.jsonl")
+    return sorted(rows, key=lambda r:r["time_ns"])[-128:]
 
 
 def step_dir(job, key=None):
@@ -63,6 +108,15 @@ def owned(directory):
     except FileNotFoundError:
         pass
     return False
+
+
+class ReviewStop:
+    """Failure cleanup also sets cancelled. Only an explicit stop cancels review."""
+    def __init__(self, directory):
+        self.path = directory / "stop-review"
+
+    def is_set(self):
+        return self.path.exists()
 
 
 def alive(directory):
@@ -114,6 +168,7 @@ def skill_once(service, job):
         fcntl.flock(lock, fcntl.LOCK_EX)
         request, receipt = dest / "request.json", dest / "result.json"
         identity = dict(job, service=service.name)
+        identity.pop("skill_call_id", None)  # A retry has a new trace ID and the same skill inputs.
         if request.exists():
             if read(request) != identity:
                 raise ValueError("Skill step ID was already used with different arguments")

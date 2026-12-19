@@ -1,0 +1,33 @@
+{
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "reference": {"robot_camera_prior": "d435_mount.json"},
+  "mount_sha256": "0e145ac0bf7bc3c9033f2dd9013e719b66130fb05cf44542b21cd77af248d17b",
+  "planning": {
+    "workspace_xy_m": [[0.18, -0.44], [0.68, 0.48]],
+    "chakin": {
+      "center_xy_m": [[0.26, -0.26], [0.52, -0.035]],
+      "surface_height_m": [0.009, 0.060],
+      "short_xy_span_m": [0.030, 0.080],
+      "long_xy_span_m": [0.045, 0.100],
+      "top_height_m": [0.028, 0.060],
+      "vertical_span_m": [0.014, 0.040],
+      "min_pixels": 620,
+      "thick_surface": {"max_vertical_span_m": 0.050, "min_pixels": 1000},
+      "qwen_center": {"min_height_m": 0.016, "min_pixels": 24}
+    },
+    "chasen": {
+      "center_xy_m": [[0.35, -0.19], [0.61, 0.045]],
+      "surface_height_m": [0.055, 0.165],
+      "short_xy_span_m": [0.020, 0.064],
+      "long_xy_span_m": [0.030, 0.074],
+      "top_height_m": [0.095, 0.154],
+      "vertical_span_m": [0.038, 0.098],
+      "min_pixels": 470,
+      "upper_surface_filter": {
+        "height_band_m": 0.025,
+        "horizontal_padding_m": 0.010,
+        "min_retained_fraction": 0.85
+      }
+    }
+  }
+}

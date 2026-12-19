@@ -30,6 +30,16 @@ def face_basis(name):
     return np.column_stack((right, np.cross(forward, right), forward))
 
 
+def adjusted_mount(mount, rotvec_deg):
+    """Apply a per-trial rotation in the calibrated MuJoCo camera frame."""
+    if not np.any(rotvec_deg):
+        return mount
+    original = Rotation.from_quat(np.roll(mount["quat_wxyz"], -1))
+    adjusted = original * Rotation.from_rotvec(np.radians(rotvec_deg))
+    return dict(pos=mount["pos"], quat_wxyz=np.roll(adjusted.as_quat(), 1).tolist(),
+                method="per-trial simulated view alignment", rotation_deg=list(rotvec_deg), calibrated_mount=mount)
+
+
 def camera_orientations(mount):
     front = Rotation.from_quat(np.roll(mount["quat_wxyz"], -1)).as_matrix()
     for face in FACES:

@@ -9,6 +9,7 @@ import json
 from select import select
 from socket import MSG_PEEK, SHUT_RDWR
 from threading import Lock
+from time import monotonic_ns
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -40,18 +41,25 @@ class SkillDialogs:
         handler.end_headers()
         output_lock = Lock()
 
-        def emit(message):
+        def emit(message, timing=None):
+            if timing is not None:
+                message["timed"] = True
+                timing["encode_start"] = monotonic_ns()
             line = json.dumps(message, allow_nan=False).encode() + b"\n"
+            if timing is not None:
+                timing["encoded"] = monotonic_ns()
             with output_lock:
                 handler.wfile.write(line)
                 handler.wfile.flush()
+                if timing is not None:
+                    timing["sent"] = monotonic_ns()
 
-        def ask(name, **args):
+        def ask(name, *, _timing=None, **args):
             key, future = str(uuid4()), Future()
             with self.lock:
                 self.pending[key] = future
             try:
-                emit({"id": key, "need": name, "args": args})
+                emit({"id": key, "need": name, "args": args}, _timing)
                 while True:
                     try:
                         reply = future.result(timeout=.1)
@@ -62,6 +70,8 @@ class SkillDialogs:
                         readable, _, _ = select([handler.connection], [], [], 0)
                         if not active() or (readable and not handler.connection.recv(1, MSG_PEEK)):
                             raise InterruptedError("実行が終了しました")
+                if _timing is not None:
+                    _timing.update(reply.get("timing", {}), replied=monotonic_ns())
                 if "error" in reply:
                     raise_detail(reply["error"])
                 return reply["result"]
@@ -81,11 +91,15 @@ def drive(url, path, job, invoke, error_detail, abort):
     endpoint = urlsplit(url)
     connection = HTTPConnection(endpoint.hostname, endpoint.port, timeout=None)
 
-    def answer(event):
+    def answer(event, timing):
+        if timing is not None:
+            timing["worker"] = monotonic_ns()
         try:
             reply = {"result": invoke(event["need"], event["args"])}
         except Exception as exc:
             reply = {"error": error_detail(exc)}
+        if timing is not None:
+            reply["timing"] = dict(timing, answered=monotonic_ns())
         try:
             request_json("POST", url + "/reply", dict(reply, id=event["id"]), timeout=5)
         except Exception:
@@ -106,9 +120,11 @@ def drive(url, path, job, invoke, error_detail, abort):
             if response.status != 200:
                 raise RuntimeError(f"{endpoint.hostname} returned HTTP {response.status}")
             for line in response:
+                received = monotonic_ns()
                 event = json.loads(line)
                 if "need" in event:
-                    workers.submit(answer, event)
+                    timing = dict(received=received, decoded=monotonic_ns()) if event.get("timed") else None
+                    workers.submit(answer, event, timing)
                 elif "error" in event:
                     reported = True
                     raise_detail(event["error"])

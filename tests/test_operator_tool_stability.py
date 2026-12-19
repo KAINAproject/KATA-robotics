@@ -30,6 +30,26 @@ class StationaryToolsTest(unittest.TestCase):
     def shown(self, obj, held=False):
         return self.display.update([obj], obj["observed_ns"], {"kettle": "left"} if held else {})[0]
 
+    def test_first_resolved_spout_replaces_the_unknown_heading_on_that_frame(self):
+        self.shown(observation(.30, 0, constraint="ambiguous"))
+        measured = observation(.30, 1, yaw=1.25)
+        self.assertEqual(self.shown(measured)["orientation_xyzw"], measured["orientation_xyzw"])
+
+    def test_partial_or_missing_rotation_keeps_last_fix_while_position_updates(self):
+        fixed = self.shown(observation(.30, 0, yaw=65))["orientation_xyzw"]
+        for frame in range(1, 15):
+            obj = observation(.34, frame, constraint="ambiguous" if frame < 8 else "axis_only")
+            obj["orientation_xyzw"] = Rotation.from_euler("x", 50, degrees=True).as_quat().tolist()
+            shown = self.shown(obj)
+            self.assertEqual(shown["orientation_xyzw"], fixed)
+        self.assertEqual(shown["position_m"][0], .34)
+        missing = observation(.34, 15)
+        del missing["orientation_xyzw"]
+        self.assertEqual(self.shown(missing)["orientation_xyzw"], fixed)
+        self.assertEqual(self.shown(obj, held=True)["orientation_xyzw"], fixed)
+        carried = observation(.35, 16, source="hand_estimate", constraint="ambiguous", yaw=80)
+        self.assertEqual(self.shown(carried, held=True), carried)
+
     def test_jitter_bounds_and_fresh_evidence_for_unexpected_move(self):
         initial = self.shown(observation(.30, 0))
         for frame, x in enumerate([.302, .293, .299, .304, .34, .30, .34], 1):

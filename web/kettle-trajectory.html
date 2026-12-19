@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>ヤカンの設置軌道 · KATA</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/kettle-trajectory.css">
+  <script type="importmap">{"imports":{"three":"/trajectory-assets/three.module.min.js"}}</script>
+  <script type="module" src="/kettle-trajectory.js"></script>
+</head>
+<body>
+  <header><strong>KATA <span>型</span></strong><span>通しのお点前・所作05</span></header>
+  <main class="trajectory">
+    <nav class="view-links" aria-label="操作メニュー"><a href="/#operation">操作盤に戻る</a></nav>
+    <h1>ヤカンの設置軌道</h1>
+    <p id="reference" class="trajectory-note"></p>
+    <div class="trajectory-grid">
+      <section class="panel trajectory-controls" aria-labelledby="controls-title">
+        <h2 id="controls-title">設置位置の調整</h2>
+        <section id="incident" class="placement-incident" aria-labelledby="incident-title" hidden>
+          <h3 id="incident-title">直近の設置停止</h3>
+          <p id="incident-error"></p>
+          <p id="incident-delta" class="trajectory-note"></p>
+          <button type="button" id="use-offset" class="secondary" hidden>停止時のずれを入力</button>
+        </section>
+        <form id="edit-form">
+          <fieldset id="edit-fields" disabled>
+            <legend>設置指令の補正（mm）</legend>
+            <div class="axis-inputs">
+              <label>X<input id="offset-x" type="number" step="0.1" required inputmode="decimal" value="0"></label>
+              <label>Y<input id="offset-y" type="number" step="0.1" required inputmode="decimal" value="0"></label>
+              <label>Z<input id="offset-z" type="number" step="0.1" required inputmode="decimal" value="0"></label>
+            </div>
+            <p id="offset-limit" class="trajectory-note"></p>
+            <label for="clearance">下降前の高さ（mm）</label>
+            <input id="clearance" type="number" step="0.1" required inputmode="decimal" value="50">
+            <div class="edit-actions">
+              <button type="submit" class="secondary">プレビュー</button>
+              <button type="button" id="save-edit" disabled>保存</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="editor-status" role="status">軌道を読み込んでいます。</p>
+        <p id="editor-error" role="alert" hidden></p>
+        <div class="edit-secondary">
+          <button type="button" id="use-default" class="secondary" disabled>教示の設定を入力</button>
+          <button type="button" id="reload-editor" class="secondary">再読み込み</button>
+        </div>
+      </section>
+      <section class="panel trajectory-preview" aria-labelledby="preview-title">
+        <div class="viewer-heading">
+          <h2 id="preview-title">左手のEE軌道</h2>
+          <button type="button" id="reset-view" class="secondary" hidden>視点を戻す</button>
+        </div>
+        <p id="preview-source" class="trajectory-note"></p>
+        <ul class="trajectory-legend" aria-label="凡例">
+          <li class="saved-path">保存済み</li>
+          <li class="draft-path">編集中</li>
+          <li class="seat-point">設置点</li>
+        </ul>
+        <div id="robot-viewport" aria-label="KAINAのSTLモデルと左手の軌道">
+          <p id="robot-status" role="status">KAINAのSTLモデルを読み込んでいます。</p>
+        </div>
+        <div class="point-tools">
+          <label for="edit-point">編集する点<select id="edit-point" disabled></select></label>
+          <button type="button" id="insert-point" class="secondary" disabled>現在位置に経由点を追加</button>
+          <button type="button" id="delete-point" class="secondary" hidden>経由点を削除</button>
+        </div>
+        <p id="point-instructions" class="trajectory-note">矢印をドラッグして点を動かします。搬送中の軌道を選ぶと経由点を追加できます。空き領域をドラッグすると視点が回ります。</p>
+        <div id="waypoint-inputs" hidden>
+          <p class="trajectory-note">選択した経由点の移動量（mm）</p>
+          <div class="axis-inputs">
+            <label>X<input id="point-x" type="number" step="0.1" inputmode="decimal"></label>
+            <label>Y<input id="point-y" type="number" step="0.1" inputmode="decimal"></label>
+            <label>Z<input id="point-z" type="number" step="0.1" inputmode="decimal"></label>
+          </div>
+        </div>
+        <label for="track-frame">軌道上の位置</label>
+        <input id="track-frame" type="range" min="0" max="0" value="0" disabled>
+        <output id="track-point" for="track-frame" aria-live="off"></output>
+        <p id="estimate" class="trajectory-note" hidden></p>
+        <details class="trajectory-diagrams">
+          <summary>平面図と高さの推移</summary>
+          <div class="trajectory-plots">
+            <figure><figcaption>上から見る</figcaption><canvas id="plan-chart" role="img" aria-label="左掌の軌道をロボット座標のX・Yで表示"></canvas></figure>
+            <figure><figcaption>高さの推移</figcaption><canvas id="height-chart" role="img" aria-label="左掌の高さを時間ごとに表示"></canvas></figure>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

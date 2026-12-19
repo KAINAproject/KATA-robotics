@@ -1,11 +1,51 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 require("./register-ts.js");
-const { callTitle, runNote } = require("../src/actionLabels.ts");
+const { callHistory, callTitle, runNote } = require("../src/actionLabels.ts");
 
 const grasp = "右手で茶碗を掴む";
 const section = { skill: "replay-taught-section", name: "教示の関節軌道を再生", task_name: grasp, state: "running" };
 const correction = { skill: "grasp-right-cup-dp", task_name: grasp, state: "return" };
+
+test("every Qwen request stays visible after five newer skills, with child details on or off", () => {
+  const purpose = "Qwen · D435画像で把持前の建水の位置を探す";
+  const qwen = { skill: "qwen", name: purpose, module: "qwen-model", parent: "detect", state: "return" };
+  const child = { id: "nested", parent: "other", module: "perception" };
+  const steps = Array.from({length: 6}, (_, i) => ({ id: String(i), module: "perception" }));
+  const calls = [qwen, ...steps, child, {...qwen, state: "running"}];
+  for (const details of [false, true]) {
+    const { visible, total } = callHistory(calls, details);
+    assert.equal(total, details ? calls.length : calls.length - 1);
+    assert.deepEqual(visible.filter(c => c.module === "qwen-model").map(c => [callTitle(c), c.state]),
+      [[purpose, "running"], [purpose, "return"]]);
+    assert.equal(visible.includes(child), details);
+    assert.ok(!visible.includes(steps[0]));
+  }
+});
+
+test("motion failures show every selected issue even with an older last-successful skill", () => {
+  const rows = [
+    { action_ids: [13], label: "所作13　棗", issues: [{ text: "右手のIK未収束" }], pending: [] },
+    { action_ids: [15], label: "所作15　建水", issues: [{ text: "位置差 109.8 mm、補正上限 90 mm" }], pending: [] },
+    { action_ids: [11], label: "所作11　茶筅", issues: [{ text: "未選択の所作" }], pending: [] },
+  ];
+  const note = runNote({ state: "error", skill: "observe-initial-tools", error: { code: "motion_preflight_failed" },
+    selected_action_ids: [13, 14, 15], selected_tool_targets: ["caddy", "kensui"], preflight: { state: "failed", rows } });
+  assert.equal(note, "到達範囲の事前チェックで停止しました。\n今回の認識対象　棗・建水\n" +
+    "所作13　棗　右手のIK未収束\n所作15　建水　位置差 109.8 mm、補正上限 90 mm");
+});
+
+test("D435 failures keep the target and cause when a supplemental motion report is present", () => {
+  const message = "棗の蓋の深度を確認できません。";
+  const row = { skill: "observe-initial-tools", label: "開始時にD435で今回使う道具を認識", issues: [{ text: message }] };
+  const run = { state: "error", skill: row.skill, error: { code: "target_not_detected" }, message,
+    selected_action_ids: [13], selected_tool_targets: ["caddy"], preflight: { state: "failed", rows: [row,
+      { label: "所作13", action_ids: [13], issues: [], pending: ["所作直前に再確認"] }] } };
+  const first = runNote(run);
+  assert.equal(first, "開始時のD435道具認識で停止しました。\n今回の認識対象　棗\n" + message);
+  run.preflight.rows.push({ label: "開始姿勢への移動", action_ids: [], issues: [{ text: "関節範囲を超過" }] });
+  assert.equal(runNote(run), first + "\n到達範囲の事前チェックでも問題が見つかりました。\n開始姿勢への移動　関節範囲を超過");
+});
 
 test("the history and the active note follow the action before and after grasp correction", () => {
   const run = { state: "running", skill: section.skill, current_actions: [{ name: grasp }], message: section.name };

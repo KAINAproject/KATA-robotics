@@ -16,39 +16,40 @@ class InvalidPrediction(ValueError):
     """Stop the rollout when the model output violates its waypoint contract."""
 
 
-class Policy:
-    def __init__(self, config, target, mask_source):
-        self.target = target
+class WristMasks:
+    """The deployed RGB recognizer, also used for measuring candidate views."""
+    def __init__(self, config, target):
         spec = config["grasps"][target]
-        taught.checked(ENCODER / "policy.pt", config["encoder_sha256"])
-        visual, encoder_config = load_umi_encoder(ENCODER, "cuda")
-        self.config = config
-        # CUDA graph replay references the encoder parameters owned by GraspPolicies.
-        self.policies = GraspPolicies(visual, encoder_config, config["encoder_sha256"])
-        self.policies.prepare(config, target)
-        self.segmenter = None
         self.cup = spec["policy"] == "cup_path"
-        if mask_source == "rgb":
-            if self.cup:
-                from geometry import ROOT
-                from ultralytics import YOLO
+        if self.cup:
+            from geometry import ROOT
+            from ultralytics import YOLO
 
-                path = taught.checked(ROOT / "cup_hand/weights/best.pt", spec["mask_sha256"])
-                self.segmenter = YOLO(str(path))
-            else:
-                path = taught.checked(taught.ROOT / (target + "-mask.pt"), spec["mask_sha256"])
-                self.segmenter = KettleMask().cuda().eval()
-                self.segmenter.load_state_dict(
-                    torch.load(path, map_location="cpu", weights_only=True)["model"]
-                )
+            path = taught.checked(ROOT / "cup_hand/weights/best.pt", spec["mask_sha256"])
+            self.segmenter = YOLO(str(path))
+        else:
+            path = taught.checked(taught.ROOT / (target + "-mask.pt"), spec["mask_sha256"])
+            self.segmenter = KettleMask().cuda().eval()
+            self.segmenter.load_state_dict(torch.load(path, map_location="cpu", weights_only=True)["model"])
 
     @torch.inference_mode()
-    def mask(self, rgb):
+    def __call__(self, rgb):
         if self.cup:
             return rectified_cup_masks(self.segmenter, [cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)])[0]
         image = torch.from_numpy(np.ascontiguousarray(rgb)).cuda().permute(2, 0, 1)[None]
         with torch.autocast("cuda", dtype=torch.float16):
             return (self.segmenter(image) > 0).cpu().numpy().reshape(224, 392)
+
+class Policy:
+    def __init__(self, config, target, mask_source):
+        self.target = target
+        self.config = config
+        taught.checked(ENCODER / "policy.pt", config["encoder_sha256"])
+        visual, encoder_config = load_umi_encoder(ENCODER, "cuda")
+        # CUDA graph replay references the encoder parameters owned by GraspPolicies.
+        self.policies = GraspPolicies(visual, encoder_config, config["encoder_sha256"])
+        self.policies.prepare(config, target)
+        self.mask = WristMasks(config, target) if mask_source == "rgb" else None
 
     @torch.inference_mode()
     def predict(self, pair):

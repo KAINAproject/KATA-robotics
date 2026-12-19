@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Measure each live checkpoint's grasp prediction on the selected v2 teaching."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+from policies.reference_replay.pinocchio_ik import TablePinocchioIK
+from policies.wrist_dp.cupmovev3_umi_servo import load_umi_encoder
+from training.wrist_dp.cache_cupmovev3_umi_servo import CupMasks, ENCODER
+
+from kata import taught
+from kata.grasp_geometry import DEPTH_LANDMARKS, grasp_window
+from kata.grasp_observation import GraspMasks, recorded_pair
+from kata.tasks import TaskCatalog
+from kata.trajectory.grasp_path import GraspPolicies
+
+
+def calibrate(library):
+    config = taught.grasp_profile(TaskCatalog(library).profile_config("sadocompletev2.0", "sadocomplete"), "live")
+    cups = CupMasks()
+    masks = GraspMasks(cups.detector, json.loads((cups.assets / "refinement.json").read_bytes()))
+    taught.checked(ENCODER / "policy.pt", config["encoder_sha256"])
+    visual, settings = load_umi_encoder(ENCODER, "cuda")
+    policies = GraspPolicies(visual, settings, config["encoder_sha256"])
+    solver = TablePinocchioIK(np.eye(4), config["ik"])
+    rows = {}
+    for name in config["grasps"]:
+        spec = grasp_window(config, name, taught.ROOT)
+        if "measured_reference" not in spec:
+            continue
+        masks.prepare(config, name)
+        side = spec["side"]
+        hand = ("right", "left").index(side)
+        obj = name if name in DEPTH_LANDMARKS else "bowl"
+        center = spec["reference_bowl_xyz_m" if obj == "bowl" else "reference_object_xyz_m"]
+        depth = spec["recorded_depth"]
+        shot = dict(target=obj, landmark=depth["landmark"], source="fixed_depth", camera="d435", side=side,
+                    frame=config["ee_frame"], session_id=spec["measured_reference"]["session"], sequence=1,
+                    monotonic_ns=depth["depth_ns"], xyz_m=center)
+        samples = []
+        frames = sorted({*range(spec["start_frame"], spec["grasp_frame"], 5), spec["grasp_frame"]})
+        for frame in frames:
+            pair = recorded_pair(config, name, frame, 0, spec)
+            visible, images = masks.segment(config, name, pair, shot["session_id"])
+            if not visible and frame == spec["grasp_frame"]:
+                raise ValueError(f"Missing {name} wrist mask at the taught grasp")
+            palms = np.stack([solver.forward(q)[hand] for _, _, q in pair])
+            obs = dict(target=name, side=side, mask_sha256=spec["mask_sha256"], masks=images,
+                       stamps=[t for t, _, _ in pair], **{obj:shot})
+            delta = policies.predict(config, name, obs, palms)[0]
+            samples.append(dict(frame=frame, wrist_stamps_ns=obs["stamps"], visible=visible,
+                                palm_xyz_m=palms[-1, :3, 3].tolist(),
+                                predicted_xyz_m=(palms[-1, :3, 3] + palms[-1, :3, :3] @ delta).tolist()))
+        rows[name] = dict(checkpoint_sha256=spec["checkpoint_sha256"], mask_sha256=spec["mask_sha256"],
+                          wrist_sha256=spec["wrist_sha256"], frame=spec["grasp_frame"], samples=samples)
+    return dict(measured_grasps_sha256=config["measured_grasps_sha256"], ee_frame=config["ee_frame"],
+                encoder_sha256=config["encoder_sha256"], grasps=rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    torch.set_num_threads(2)
+    cv2.setNumThreads(1)
+    data = calibrate(Path("/kata/library"))
+    args.output.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
+    print(sha256(args.output.read_bytes()).hexdigest())

@@ -1,0 +1,140 @@
+{
+  "id": "sadocompletev2.4",
+  "name": "通しのお点前（sadocompletev2.4）",
+  "profile": "sadocomplete",
+  "recording_task": "sadocomplete",
+  "return_home_after_selection": true,
+  "refinement_modes": ["ik", "ai"],
+  "refinement_mode": "ik",
+  "measured_grasps_sha256": "ae640e5754d776b6b4f3ad1cf30fccec9446095c16b56f4d9dfd74af037a2551",
+  "grasp_predictions_sha256": "64f1b295b1a17b17e3ea1525d483a9d145bb59f4c495d5083277ab5f15b0ea20",
+  "caddy_reference_sha256": "7eb5a2d26fe113f5e14916c42c49bb30089712fd7547842b5e92677c3b6b5bfa",
+  "action_refinement_modes": {"3": "ai"},
+  "live_kettle_checkpoint": {"checkpoint_file": "kettle-cupandyakan-912edfa84f77-goal.pt", "checkpoint_sha256": "912edfa84f772e7fc3082d074ea24769f1e23226d9b286edfba149dc6f620e24", "training_run": "yakancatch-cupandyakan-ee-20261214"},
+  "observe_tools_at_start": true,
+  "recorded_height_targets": ["kettle", "kensui", "caddy", "chasen"],
+  "caddy_arm_reference": {
+    "carry_speed_m_s": 0.065,
+    "library_bundle": "sadocomplete-caddy-arm",
+    "session": "sadoCompletev0.1",
+    "episode": 6,
+    "fps": 10,
+    "bundle_sha256": "f949a61dda1b478e085faf6fcfea3e783c4c6a49ecfa814433713235cd58121c",
+    "frame_pairs": [[2120, 0], [2304, 184]],
+    "blend_in_frames": 8,
+    "blend_out_frames": 8
+  },
+  "chasen_motion_edit": {"playback_rate": 1.3, "release_speedup": 2.0, "release_offset_m": [0.03, 0.05, 0.03], "mpa_open_fraction": 0.85, "mpa_speed_rad_s": 0.20943951, "open_thumb_rad": {"mpa": -0.174533, "mpf": 0.0}, "open_hold_s": 0.5, "pullback_m": 0.03, "withdraw_ee_speed_m_s": 0.035, "opening_forearm_rad": -1.3962634016, "forearm_scale": 1.5, "withdraw_offset_m": [0.0, -0.20, 0.0]},
+  "chasen_release_pose_only": true,
+  "chasen_release_tolerance": {"allow_settled_release_after_timeout": true, "ee_position_tolerance_m": 0.030, "ee_rotation_tolerance_rad": 0.262},
+  "chasen_placement_bowl_center": {
+    "mcap_sha256": "1e412b25f73f865577340d65fb740cbdbbd41d002cdefb69cdc228210327cfdf",
+    "stamp_ns": 1796899588255667403,
+    "xyz_m": [0.28124885405586864, 0.049046893455088114, -0.393110180265721]
+  },
+  "right_cup_prediction_stability": {"samples": 3, "max_spread_m": 0.010},
+  "chasen_grasp_tolerance_m": 0.015,
+  "chakin_release": {"index_open_frame": 1567, "index_tolerance_rad": 0.0872664626},
+  "trajectory_prefix": {
+    "library_bundle": "sadocomplete-v1-0-kettle-reference",
+    "bundle_sha256": "5b16da7193a29342d13cd9a41e21f426041dc61be57f14a7112f7305e18f4feb",
+    "kettle_return_arm_speed_scale": 1.1
+  },
+  "recorded_grasp": {
+    "observed_chasen_forward_bias_m": 0.010,
+    "approach_speedup": 1.4,
+    "post_grip_resume_frame": 1782,
+    "post_grip_transition_s": 0.65,
+    "target": "chasen",
+    "library_bundle": "tyasencatch-b13e7c94",
+    "session": "tyasencatch",
+    "episode": 0,
+    "fps": 50,
+    "bundle_sha256": "152957b928e3b1f3277fc531ada325fdca12a98dedb820b71f69fbb5373a8551",
+    "frame_pairs": [[1600, 0], [1640, 100], [1767, 330], [1793, 460], [1840, 465]],
+    "blend_in_frames": 40,
+    "blend_out_frames": 47
+  },
+  "recorded_sections": [
+    {
+      "library_bundle": "cup-and-yakan-12-12",
+      "session": "CupAndYakan12_12",
+      "episode": 2,
+      "fps": 50,
+      "bundle_sha256": "4e94335608a7149232c2b2d442ce5b97e0ee7ff9836db3fbc61c529e0fd14379",
+      "side": "both",
+      "right_cup_finger_closure": {"start_sample": 447, "closed_sample": 470, "grip_sample": 550},
+      "right_cup_approach_lead_m": 0.015,
+      "right_cup_approach_pacing": {"rate": 1.6, "sigma_s": 0.14, "palm_speed_m_s": 0.23},
+      "right_cup_wrist_yaw": {
+        "additional_degrees": 10, "full_by_frame": 12, "hold_until_frame": 116, "rejoin_frame": 135
+      },
+      "kettle_direct_approach": {"from_frame": 445, "duration_s": 1.0, "max_speed_rad_s": 0.8},
+      "kettle_carry_height": {
+        "return_to_current_pickup": true,
+        "release_tolerance": {"position_tolerance_m": 0.025, "rotation_tolerance_rad": 0.174533},
+        "lift_frame": 530, "before_pour_frame": 590, "return_frame": 630, "seated_frame": 708, "last_frame": 780,
+        "extra_clearance_m": 0.0, "height_transition_s": 3.0, "max_tracking_correction_m": 0.080,
+        "update_interval_s": 0.40
+      },
+      "kensui_pour": {
+        "landmarks_sha256": "11cced4081d444c79dabcedafc3089e06e00be96114df7d5b55a0a97e4ff15d5",
+        "first_frame": 990, "observe_frame": 1022, "tilt_frame": 1069, "upright_frame": 1135, "last_frame": 1160,
+        "forearm_rotation_scale": 1.2,
+        "extra_clearance_m": 0.0,
+        "max_alignment_corrections": 3,
+        "max_shift_m": 0.15, "ee_position_tolerance_m": 0.025, "ee_rotation_tolerance_rad": 0.175
+      },
+      "left_cup_thumb_open": {
+        "joint": "left_thumb_mpa", "angle_rad": -0.41745245456695557,
+        "from_frame": 770, "open_frame": 780, "release_frame": 1283, "rejoin_frame": 1306
+      },
+      "frame_pairs": [
+        [0, 0], [110, 525], [150, 720], [320, 1340], [330, 1640],
+        [520, 2365], [530, 2425], [610, 2999], [630, 3090], [770, 3560],
+        [780, 3780], [950, 4470], [990, 4670], [1110, 5156], [1140, 5340], [1160, 5460],
+        [1230, 5750], [1270, 6090], [1283, 6200], [1306, 6450], [1330, 6684]
+      ],
+      "blend_in_frames": 10,
+      "blend_out_frames": 24
+    },
+    {
+      "library_bundle": "natsume-catch",
+      "session": "NatsumeCatch",
+      "episode": 1,
+      "fps": 50,
+      "bundle_sha256": "9ab9586ace41caeec87c0002afec59d85f65209896b9d4d099f13dc0dcf3df11",
+      "side": "right",
+      "caddy_pick": true,
+      "approach_position_tolerance_m": 0.030,
+      "caddy_approach_lift": {"height_m": 0.030, "fade_samples": 50},
+      "caddy_closure": {"recorded_ee_left_m": 0.020, "handoff_at_grip": true, "grip_sample": 491, "position_tolerance_m": 0.020, "wrist_yaw_degrees": -15.0},
+      "frame_pairs": [[2120, 0], [2246, 410], [2281, 525]],
+      "blend_in_frames": 8,
+      "blend_out_frames": 0
+    },
+    {
+      "library_bundle": "kensui-12-12",
+      "session": "Kensui12_12",
+      "kensui_pick": {"landmarks_sha256": "46cebc683d4c76e1590644484ad659785fec2845905b6d5ed125620ce0743e28", "set_down_frame": 2620},
+      "episode": 0,
+      "fps": 50,
+      "bundle_sha256": "d4ee3209d43b3b6a3945543c14f671d91f5a34adb1f13381aab2408929fdfa10",
+      "side": "left",
+      "frame_pairs": [
+        [2420, 0], [2450, 125], [2500, 230], [2564, 400], [2570, 485],
+        [2580, 570], [2605, 692], [2620, 755], [2624, 780], [2630, 840]
+      ],
+      "blend_in_frames": 25,
+      "blend_out_frames": 6
+    }
+  ],
+  "teaching_events": {
+    "evidence": "task-evidence",
+    "verified": {
+      "file": "sadocomplete.qwen.json",
+      "sha256": "5de7b9b4762bb59964e091a174f8677741a1478236806582ee87de120364955e",
+      "evidence_key": "f667c289c64e01cae07ac8b4280db4ef866f570ef9915d737c33d68769d25b82"
+    }
+  }
+}

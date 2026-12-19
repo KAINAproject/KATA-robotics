@@ -122,16 +122,15 @@ def play(config, output, reference, client, commands, times, stream, send, stop,
     grasp_tolerance = refinement.get('grasp_position_tolerance_m')
     hold_during_pick = any(value is not None for value in (
         handoff_distance, grasp_tolerance, refinement.get('prediction_stop')))
-    period = 1. / settings['command_hz']
 
-    def replay_until(last, settle=0., *, until=None):
+    def replay_until(last, *, until=None):
         windows = []
         if rejoin_window is not None:
             first, end, label = rejoin_window
             windows.append((times[first], times[end], label))
         windows.extend((times[phase.handoff], times[phase.hold_until + 1], f'{phase.side}_place_replay')
                        for phase in releases)
-        return play_segment(send, 'd435_replay', commands[cursor:last + 1], times[cursor:last + 1], settings, settle,
+        return play_segment(send, 'd435_replay', commands[cursor:last + 1], times[cursor:last + 1], settings,
                             phase_windows=windows, until=until)
 
     if observe_handover is not None:
@@ -173,12 +172,10 @@ def play(config, output, reference, client, commands, times, stream, send, stop,
 
                 last_approach = commit - 1
                 reached = replay_until(last_approach, until=within_handoff_distance)
-                if reached is None:
-                    boundary = commands[last_approach]
-                    while not within_handoff_distance():
-                        send(boundary, f'{label}_replay', time.monotonic() + period)
-                    reached = times[last_approach], boundary
-                reached_time, boundary = reached
+                reached_time, boundary = reached if reached is not None else (times[last_approach], commands[last_approach])
+                from .visual_servo_dp import wait_for_palm
+                wait_for_palm(stream, send, stop, solver, hand, boundary, goal, handoff_distance,
+                              settings, f'{label}_replay')
                 handoff = int(np.searchsorted(times, reached_time + 1e-9, side='right') - 1)
                 # Seed DP from the exact replay command, including switches between recorded frames.
                 commands, times = commands.copy(), times.copy()
@@ -249,6 +246,11 @@ def play(config, output, reference, client, commands, times, stream, send, stop,
             log.write(json.dumps(info, allow_nan=False) + '\n')
             times = timing(config, commands)
             play_segment(send, f'{label}_wrist_dp', commands[handoff:commit+1], times[handoff:commit+1], settings)
+            from .visual_servo_dp import wait_for_palm
+            hand = SIDES.index(phase.side)
+            goal = solver.forward(commands[commit])[hand, :3, 3]
+            wait_for_palm(stream, send, stop, solver, hand, commands[commit], goal,
+                          grasp_tolerance, settings, f'{label}_wrist_dp_wait')
             cursor = commit
             rejoin_window = (commit, info['rejoin'], f'{label}_dp_rejoin')
-        replay_until(len(commands) - 1, settings['settle_seconds'])
+        replay_until(len(commands) - 1)

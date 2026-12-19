@@ -15,6 +15,26 @@ HASHES
 )
 mkdir -p assets/{reference,encoder,upstream}
 rsync -aL --exclude __pycache__ "$source_root/$ref/" assets/reference/
+python3 - <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+# The bundle contains recorded joint commands and D435 anchors. FK is evaluated on load.
+assets = Path("assets/reference")
+reference = json.loads((assets / "reference.json").read_bytes())
+reference["joint_contract_sha256"] = sha256(Path("foxglove/src/model.ts").read_bytes()).hexdigest()
+data = (json.dumps(reference, indent=2, allow_nan=False) + "\n").encode()
+spec = json.loads(Path("library/profiles/sadocupyakan-v2.json").read_bytes())["reference"]
+if sha256(data).hexdigest() != spec["bundle_sha256"]:
+    raise ValueError("Imported AnchorReplay recording differs from the pinned wrist reference")
+destination = assets / Path(spec["bundle"]).name
+with TemporaryDirectory(dir=assets) as tmp:
+    candidate = Path(tmp) / destination.name
+    candidate.write_bytes(data)
+    candidate.replace(destination)
+PY
 rsync -aL "$source_root/$encoder/" assets/encoder/
 rsync -aL --exclude __pycache__ "$source_root/$upstream/" assets/upstream/
 while read -r digest image; do

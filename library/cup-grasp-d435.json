@@ -1,0 +1,16 @@
+{
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "reference": {"robot_camera_prior": "d435_mount.json"},
+  "mount_sha256": "0e145ac0bf7bc3c9033f2dd9013e719b66130fb05cf44542b21cd77af248d17b",
+  "sam3_sha256": "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e",
+  "planning": {
+    "workspace_xy_m": [[0.18, -0.44], [0.68, 0.48]],
+    "right_object_y_m": [-0.41, -0.055],
+    "handover_object_y_m": [-0.09, 0.15],
+    "cup_height_m": [0.014, 0.105],
+    "cup_diameter_m": [0.075, 0.185],
+    "cup_value_max": 250,
+    "cup_contact_width_m": 0.022,
+    "table_anchor_xy_m": [0.43, 0.04]
+  }
+}

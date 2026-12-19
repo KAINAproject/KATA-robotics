@@ -1,0 +1,32 @@
+{
+  "id": "sadocompletev1.1",
+  "name": "通しのお点前（sadocompletev1.1）",
+  "profile": "sadocomplete",
+  "recording_task": "sadocomplete",
+  "refinement_mode": "ai",
+  "action_refinement_modes": {},
+  "trajectory_prefix": {
+    "library_bundle": "sadocomplete-v1-0-kettle-reference",
+    "bundle_sha256": "5b16da7193a29342d13cd9a41e21f426041dc61be57f14a7112f7305e18f4feb",
+    "kettle_return_arm_speed_scale": 1.1
+  },
+  "recorded_grasp": {
+    "target": "chasen",
+    "library_bundle": "tyasencatch-b13e7c94",
+    "session": "tyasencatch",
+    "episode": 0,
+    "fps": 50,
+    "bundle_sha256": "152957b928e3b1f3277fc531ada325fdca12a98dedb820b71f69fbb5373a8551",
+    "frame_pairs": [[1600, 0], [1640, 100], [1767, 330], [1793, 460], [1840, 465]],
+    "blend_in_frames": 40,
+    "blend_out_frames": 47
+  },
+  "teaching_events": {
+    "evidence": "task-evidence",
+    "verified": {
+      "file": "sadocomplete.qwen.json",
+      "sha256": "5de7b9b4762bb59964e091a174f8677741a1478236806582ee87de120364955e",
+      "evidence_key": "f667c289c64e01cae07ac8b4280db4ef866f570ef9915d737c33d68769d25b82"
+    }
+  }
+}

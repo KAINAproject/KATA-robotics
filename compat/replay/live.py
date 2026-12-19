@@ -53,18 +53,19 @@ class LiveCameras:
                 last = exc;time.sleep(.04)
         raise ValueError('Live camera pair unavailable: '+str(last))
 
-    def d435_scene(self, *, after_ns=None, stop=None):
+    def d435_scene(self, *, after_ns=None, stop=None, depth_only=False):
         deadline = time.monotonic() + self.config['wait_seconds']
         last = None
         while time.monotonic() < deadline:
             if stop is not None and stop.is_set():
                 raise InterruptedError('Stopped while waiting for a fresh D435 frame')
             try:
-                frame = self._validate('d435', self.rgb.read())
+                raw = self.depth['d435'].read(depth_only=True) if depth_only else self.rgb.read()
+                frame = self._validate('d435', raw)
                 if after_ns is not None and frame['monotonic_ns'] <= after_ns:
                     raise ValueError('D435: waiting for a frame after the handover pose')
-                if not frame.get('color') or not frame.get('depth_z16'):
-                    raise ValueError('D435: empty color or depth payload')
+                if not frame.get('depth_z16') or (not depth_only and not frame.get('color')):
+                    raise ValueError('D435: missing requested image payload')
                 return frame
             except (ValueError, RuntimeError) as exc:
                 last = exc

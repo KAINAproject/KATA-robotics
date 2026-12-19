@@ -176,6 +176,31 @@ def live_cup_history(config, side, job, stop, after_ns):
     raise InterruptedError("茶碗の観測を停止しました")
 
 
+def rgbd_slots(reader, cutoff, *, limit=8):
+    """Yield committed frames in reverse time order, within one camera session."""
+    try:
+        latest = reader.read()
+    except FrameSequenceUnavailable:
+        return
+    if latest is None:
+        return
+    for seq in range(latest["sequence"], max(0, latest["sequence"] - limit), -1):
+        try:
+            frame = latest if seq == latest["sequence"] else reader.read(seq)
+        except FrameSequenceUnavailable:
+            break
+        if (frame is None or frame["session_id"] != latest["session_id"] or frame["monotonic_ns"] < cutoff
+                or (frame["width"], frame["height"]) != (1280, 720)
+                or not frame["color"].startswith(b"\xff\xd8")):
+            break
+        yield frame
+
+
+def rgbd_history(reader, cutoff, *, limit=8):
+    return [CameraFrame(f["session_id"], f["sequence"], f["monotonic_ns"], f["timestamp_ns"], f["color"])
+            for f in rgbd_slots(reader, cutoff, limit=limit)]
+
+
 class UmiObservationReader:
     def __init__(self, cameras):
         self.cameras = cameras
@@ -200,23 +225,7 @@ class UmiObservationReader:
 
     def camera_history(self, cutoff):
         wrists = [wrist_history(self.cameras, side, cutoff) for side in ('left', 'right')]
-        frames = []
-        try:
-            latest = self.gemini.read()
-        except FrameSequenceUnavailable:
-            latest = None
-        if latest is not None:
-            for seq in range(latest['sequence'], max(0, latest['sequence'] - 8), -1):
-                try:
-                    frame = latest if seq == latest['sequence'] else self.gemini.read(seq)
-                except FrameSequenceUnavailable:
-                    break
-                if (frame is None or frame['session_id'] != latest['session_id'] or frame['monotonic_ns'] < cutoff
-                        or (frame['width'], frame['height']) != (1280, 720)
-                        or not frame['color'].startswith(b'\xff\xd8')):
-                    break
-                frames.append(CameraFrame(frame['session_id'], seq, frame['monotonic_ns'], frame['timestamp_ns'], frame['color']))
-        return (*wrists, frames)
+        return (*wrists, rgbd_history(self.gemini, cutoff))
 
     def history(self, after_ns, stop, *, timeout, fetch_joints=None):
         if self.previous is not None:

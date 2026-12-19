@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Offline only. The recording store and repository are both read-only.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+run=$(realpath -e "$1")
+shift
+platform=$(realpath "${KAINA_PLATFORM:-../kaina-policy-platform}")
+image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+exec docker run --rm --network none --runtime nvidia --user "$(id -u):$(id -g)" --shm-size 3g \
+  -e HOME=/tmp -e PYTHONPATH=/work/omega:/source:/kata:/project:/app:/app/tools:/opt/kata-pin/lib/python3.12/site-packages:/reference/visual_servo_dp:/reference/visual_servo_dp/runtime_packages \
+  -e SOURCE_GIT="$(git rev-parse HEAD)" -e SOURCE_DIRTY="$(git status --short | wc -l)" \
+  -e IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$image")" \
+  -v "$PWD:/source:ro" -v "$PWD/assets/reference:/reference:ro" \
+  -v "$PWD/foxglove/src/model.ts:/app/foxglove/inference-control-panel/src/model.ts:ro" \
+  -v "$PWD/assets/reference/KAINA_metal_v4.urdf:/app/deployments/anchorreplay/KAINA_metal_v4.urdf:ro" \
+  -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro" \
+  -v "$platform/kaina_policy/integrations/table_geometry.py:/project/kaina_policy/integrations/table_geometry.py:ro" \
+  -v "$platform/data/recordings:/recordings:ro" -v "$run:/work" -w /work \
+  --entrypoint python "$image" -u "/source/training/vgm_vs/$1.py" "${@:2}"

@@ -1,5 +1,6 @@
 """Retry only ambiguous or missing targets, using a fresh acquisition for each attempt."""
 
+import logging
 from threading import Event, Lock
 
 
@@ -28,22 +29,26 @@ class NoTarget(ValueError):
 class TargetNotDetected(RuntimeError):
     code = "target_not_detected"
 
-    def __init__(self, source, attempts):
+    def __init__(self, source, attempts, *, message=None):
         self.source = source
         self.attempts = attempts
-        super().__init__(f"{source}で対象物を検出できませんでした（{attempts}回）。")
+        super().__init__(message or f"{source}で対象物を検出できませんでした（{attempts}回）。")
 
 
 class GraspNotConverged(RuntimeError):
     code = "grasp_not_converged"
 
 
+class MotionCheckFailed(RuntimeError):
+    code = "motion_preflight_failed"
+
+
 class ObservationUnavailable(RuntimeError):
     code = "observation_unavailable"
 
 
-def find_target(source, attempts, after_ns, stop, acquire, evaluate):
-    """acquire returns (newest monotonic timestamp, sample). Errors other than NoTarget propagate."""
+def find_target(source, attempts, after_ns, stop, acquire, evaluate, *, recover=None, on_miss=None, on_exhausted=None):
+    """Retry fresh observations, then let recover handle the last miss before stopping the run."""
     if type(attempts) is not int or attempts < 1:
         raise ValueError("detection_attempts must be a positive integer")
     cutoff = after_ns
@@ -57,16 +62,36 @@ def find_target(source, attempts, after_ns, stop, acquire, evaluate):
             raise InterruptedError("停止しました")
         try:
             result = evaluate(sample)
-        except NoTarget as miss:
-            if attempt == attempts:
-                error = TargetNotDetected(source, attempts)
-                stop.fail(error)
-                raise error from miss
+        except NoTarget as exc:
+            miss = exc
+            if on_miss:
+                on_miss(attempt, sample, exc)
             cutoff = timestamp
             continue
         if stop.is_set():
             raise InterruptedError("停止しました")
         return sample, result
+    if stop.is_set():
+        raise InterruptedError("停止しました")
+    if recover is not None:
+        attempts += 1
+        try:
+            recovered = recover(sample)
+        except NoTarget as exc:
+            miss = exc
+        else:
+            if stop.is_set():
+                raise InterruptedError("停止しました")
+            return recovered
+    if stop.is_set():
+        raise InterruptedError("停止しました")
+    if on_exhausted is not None:
+        return on_exhausted(sample, miss)
+    if source.startswith("D435"):
+        logging.warning("%s: %s", source, miss)
+    error = TargetNotDetected(source, attempts)
+    stop.fail(error)
+    raise error from miss
 
 
 def wrist_target(client, side, solver, after_ns, stop, timeout, attempts):

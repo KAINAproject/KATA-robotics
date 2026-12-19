@@ -1,0 +1,72 @@
+{
+  "id": "sadocompletev2.1",
+  "name": "通しのお点前（sadocompletev2.1）",
+  "profile": "sadocomplete",
+  "recording_task": "sadocomplete",
+  "return_home_after_selection": true,
+  "refinement_mode": "replay",
+  "measured_grasps_sha256": "ae640e5754d776b6b4f3ad1cf30fccec9446095c16b56f4d9dfd74af037a2551",
+  "grasp_predictions_sha256": "afe8badcc05e725cbd403e9b34958bc2ffa39830a8a7b4e05e07ebcf5ed97a2e",
+  "caddy_reference_sha256": "7eb5a2d26fe113f5e14916c42c49bb30089712fd7547842b5e92677c3b6b5bfa",
+  "action_refinement_modes": {},
+  "trajectory_prefix": {
+    "library_bundle": "sadocomplete-v1-0-kettle-reference",
+    "bundle_sha256": "5b16da7193a29342d13cd9a41e21f426041dc61be57f14a7112f7305e18f4feb",
+    "kettle_return_arm_speed_scale": 1.1
+  },
+  "recorded_grasp": {
+    "target": "chasen",
+    "library_bundle": "tyasencatch-b13e7c94",
+    "session": "tyasencatch",
+    "episode": 0,
+    "fps": 50,
+    "bundle_sha256": "152957b928e3b1f3277fc531ada325fdca12a98dedb820b71f69fbb5373a8551",
+    "frame_pairs": [[1600, 0], [1640, 100], [1767, 330], [1793, 460], [1840, 465]],
+    "blend_in_frames": 40,
+    "blend_out_frames": 47
+  },
+  "recorded_sections": [
+    {
+      "library_bundle": "cup-and-yakan-12-12",
+      "session": "CupAndYakan12_12",
+      "episode": 2,
+      "fps": 50,
+      "bundle_sha256": "4e94335608a7149232c2b2d442ce5b97e0ee7ff9836db3fbc61c529e0fd14379",
+      "side": "both",
+      "left_cup_thumb_open": {
+        "joint": "left_thumb_mpa", "angle_rad": -0.41745245456695557,
+        "from_frame": 770, "open_frame": 780, "release_frame": 1283, "rejoin_frame": 1306
+      },
+      "frame_pairs": [
+        [0, 0], [110, 525], [150, 720], [320, 1340], [330, 1640],
+        [520, 2365], [530, 2425], [610, 2999], [630, 3090], [770, 3560],
+        [780, 3780], [950, 4470], [990, 4670], [1110, 5156], [1140, 5340], [1160, 5460],
+        [1230, 5750], [1270, 6090], [1283, 6200], [1306, 6450], [1330, 6684]
+      ],
+      "blend_in_frames": 10,
+      "blend_out_frames": 24
+    },
+    {
+      "library_bundle": "kensui-12-12",
+      "session": "Kensui12_12",
+      "episode": 0,
+      "fps": 50,
+      "bundle_sha256": "d4ee3209d43b3b6a3945543c14f671d91f5a34adb1f13381aab2408929fdfa10",
+      "side": "left",
+      "frame_pairs": [
+        [2420, 0], [2450, 125], [2500, 230], [2564, 400], [2570, 485],
+        [2580, 570], [2605, 692], [2620, 755], [2624, 780], [2630, 840]
+      ],
+      "blend_in_frames": 25,
+      "blend_out_frames": 6
+    }
+  ],
+  "teaching_events": {
+    "evidence": "task-evidence",
+    "verified": {
+      "file": "sadocomplete.qwen.json",
+      "sha256": "5de7b9b4762bb59964e091a174f8677741a1478236806582ee87de120364955e",
+      "evidence_key": "f667c289c64e01cae07ac8b4280db4ef866f570ef9915d737c33d68769d25b82"
+    }
+  }
+}

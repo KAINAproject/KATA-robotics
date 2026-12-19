@@ -3,17 +3,33 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import cv2
 import numpy as np
 
 from kata.foxglove_observations import OperatorObservations
-from kata.operator_observation import observation
+from kata.operator_observation import observation, publish_cup_mask
 
 
 class OperatorObservationTest(TestCase):
+    def test_native_d435_cup_mask_keeps_detector_cells_and_capture_time(self):
+        selected = np.zeros((3, 4), bool)
+        selected[1, 1] = selected[-1, -1] = True
+        frame = dict(height=5, width=7, timestamp_ns=1_234_567_890)
+        expected = np.zeros((5, 7), np.uint8)
+        expected[2:4, 2:4] = expected[-1, -1] = 255
+        with TemporaryDirectory() as tmp, patch("kata.operator_observation.run_dir", return_value=Path(tmp)):
+            for cells, pixels in ((selected, expected), (None, np.zeros_like(expected))):
+                publish_cup_mask({}, frame, cells)
+                packet = json.loads((Path(tmp)/"operator-d435-cup-mask.json").read_bytes())
+                self.assertEqual(packet["timestamp_ns"], frame["timestamp_ns"])
+                self.assertEqual(packet["frame_id"], "d435_color_optical_frame")
+                png = np.frombuffer(base64.b64decode(packet["png"]), np.uint8)
+                np.testing.assert_array_equal(cv2.imdecode(png, cv2.IMREAD_UNCHANGED), pixels)
+                frame["timestamp_ns"] += 100_000_000
+
     def test_rgbd_and_recognition_share_robot_coordinates(self):
         bgr = np.zeros((16,16,3),np.uint8)
         bgr[:]=[17,38,201]

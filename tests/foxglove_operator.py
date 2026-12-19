@@ -132,7 +132,7 @@ def complete_teaching(c):
     print("sadocomplete", rid, flush=True)
     predictions, captures, endpoints, first_frames = defaultdict(set), defaultdict(set), {}, {}
     sections, grasps = set(), {}
-    horizon = {"grasp-right-cup-dp":10, "grasp-left-cup-dp":10, "grasp-kettle-dp":10, "grasp-chakin-dp":10}
+    horizon = {"grasp-right-cup-dp":10, "grasp-left-cup-dp":10, "grasp-kettle-dp":10, "grasp-chakin-dp":10, "grasp-chasen-dp":1}
     c.wait(lambda:c.latest.get("status",{}).get("run",{}).get("run_id") == rid
            and c.latest["status"]["run"].get("understanding",{}).get("state") == "ready", 600)
     last_cloud = last_step = None
@@ -183,7 +183,7 @@ def complete_teaching(c):
     else:
         raise TimeoutError(rid)
     assert all(len(first_frames.get(step, ())) > 5 for step in sections)
-    assert len(grasps) == 4 and len(sections) >= 5
+    assert len(grasps) == len(horizon) and len(sections) >= 5
     assert all(len(predictions[step]) >= 3 for step in grasps)
     assert all(len(captures[step]) > 4 for step in (*sections,*grasps))
     assert run["io"]["robot_commands_sent"] is False

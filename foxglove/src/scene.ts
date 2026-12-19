@@ -5,7 +5,8 @@ import { ROBOT_ASSET_GZIP } from "./assets/robotAsset";
 import { DESK_GLB_BASE64 } from "./assets/deskAsset";
 import tatamiTextureUrl from "../models/tatami.jpg";
 import { applyTatami } from "./tatami";
-import { deskPoseFromAnchor, Kinematics, originMatrix, RobotAsset, tabletopView, XYZ } from "./model";
+import { deskPoseFromAnchor, Kinematics, RobotAsset, tabletopView, XYZ } from "./model";
+import { robotLinks } from "./robotLinks";
 import { ObservationLayer } from "./observations";
 import type { SceneData, CloudData, ObjectDisplay, ObservedObject } from "./types";
 
@@ -36,6 +37,13 @@ function dispose(root: T.Object3D) {
   });
 }
 
+function eeMarker(geometry: T.BufferGeometry, color: number, wireframe = false) {
+  const marker = new T.Mesh(geometry, new T.MeshBasicMaterial({ color, wireframe, depthTest: true }));
+  marker.visible = false;
+  marker.renderOrder = 8;
+  return marker;
+}
+
 export class RobotScene {
   private scene = new T.Scene();
   private camera = new T.PerspectiveCamera(34, 1, 0.015, 12);
@@ -49,6 +57,13 @@ export class RobotScene {
   private kinematics?: Kinematics;
   private lines: T.Line[] = [];
   private markers: T.Mesh[] = [];
+  private sent = [0, 1].map(() => eeMarker(new T.BoxGeometry(.012, .012, .012), 0xffffff, true));
+  private measured = [0, 1].map(() => eeMarker(new T.SphereGeometry(.0045, 12, 8), 0x32e6d1));
+  private ikEndpoint = eeMarker(new T.OctahedronGeometry(.014), 0xff72e6, true);
+  private ikTarget = eeMarker(new T.SphereGeometry(.005, 12, 8), 0xffdc52);
+  private trackingRange = new T.Mesh(new T.SphereGeometry(1, 16, 10),
+    new T.MeshBasicMaterial({ color: 0xff72e6, wireframe: true, transparent: true, opacity: .22,
+                              depthTest: true, depthWrite: false }));
   private resize: ResizeObserver;
   private closed = false;
   private atHome = true;
@@ -62,7 +77,7 @@ export class RobotScene {
     this.observation = new ObservationLayer(this.draw, onModelStatus);
     this.scene.background = new T.Color(0x111a20);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    this.renderer.domElement.setAttribute("aria-label", "ロボットの実測姿勢、机、左右EEの指令軌跡");
+    this.renderer.domElement.setAttribute("aria-label", "ロボットの実測姿勢、DP予測、IK解の終点、左右EEの送信指令と実測位置");
     this.holder.append(this.renderer.domElement);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -80,12 +95,15 @@ export class RobotScene {
     this.desk.visible = false;
     this.robot.visible = false;
     this.scene.add(fill, key, grid, this.desk, this.robot, this.observation.group);
+    this.scene.add(this.ikTarget, this.ikEndpoint, ...this.sent, ...this.measured);
+    this.trackingRange.visible = false;
+    this.ikEndpoint.add(this.trackingRange);
     this.home();
     for (const color of [0xffa557, 0x57d5e0]) {
       const mat = new T.LineBasicMaterial({
         color,
         transparent: true,
-        depthTest: false,
+        depthTest: true,
       });
       const line = new T.Line(new T.BufferGeometry(), mat);
       line.renderOrder = 5;
@@ -93,7 +111,7 @@ export class RobotScene {
       this.lines.push(line);
       const tip = new T.Mesh(
         new T.SphereGeometry(0.008, 14, 10),
-        new T.MeshBasicMaterial({ color, depthTest: false, transparent: true }),
+        new T.MeshBasicMaterial({ color, depthTest: true, transparent: true }),
       );
       tip.renderOrder = 6;
       tip.visible = false;
@@ -126,34 +144,8 @@ export class RobotScene {
       return;
     }
     this.kinematics = new Kinematics(asset);
-    const geometries = new Map<string, T.BufferGeometry>();
-    for (const [id, mesh] of Object.entries(asset.meshes)) {
-      const geometry = new T.BufferGeometry();
-      geometry.setAttribute("position", new T.Float32BufferAttribute(mesh.positions, 3));
-      geometry.setIndex(mesh.indices);
-      geometry.computeVertexNormals();
-      geometries.set(id, geometry);
-    }
-    const materials = [0xc1cbd0, 0x94a5ad, 0xb5c0c5].map(
-      (color) =>
-        new T.MeshStandardMaterial({
-          color,
-          roughness: 0.68,
-          metalness: 0.23,
-          side: T.DoubleSide,
-        }),
-    );
-    asset.links.forEach((link, i) => {
-      const group = new T.Group();
-      group.matrixAutoUpdate = false;
-      for (const v of link.visuals) {
-        const mesh = new T.Mesh(geometries.get(v.mesh), materials[i % materials.length]);
-        mesh.applyMatrix4(originMatrix(v));
-        group.add(mesh);
-      }
-      this.links.set(link.name, group);
-      this.robot.add(group);
-    });
+    this.links = robotLinks(asset);
+    for (const group of this.links.values()) this.robot.add(group);
     const content = gltf.scene;
     const tatami = new T.TextureLoader().load(tatamiTextureUrl, this.draw);
     tatami.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
@@ -217,6 +209,8 @@ export class RobotScene {
   clearMotion() {
     this.lines.forEach((l) => (l.visible = false));
     this.markers.forEach((m) => (m.visible = false));
+    this.ikTarget.visible = this.ikEndpoint.visible = false;
+    for (const marker of [...this.sent, ...this.measured]) marker.visible = false;
     this.draw();
   }
   update(data: SceneData) {
@@ -237,7 +231,20 @@ export class RobotScene {
     this.desk.matrix.copy(deskPoseFromAnchor(data.table));
     this.desk.matrixWorldNeedsUpdate = true;
     this.desk.visible = true;
+    this.ikTarget.visible = this.ikEndpoint.visible = !!data.ik_command;
+    if (data.ik_command) {
+      this.ikTarget.position.set(...data.ik_command.target_xyz_m);
+      this.ikEndpoint.position.set(...data.ik_command.command_xyz_m);
+      const radius = data.ik_command.tracking_tolerance_m ?? 0;
+      this.trackingRange.visible = Number.isFinite(radius) && radius > 0;
+      if (this.trackingRange.visible) this.trackingRange.scale.setScalar(radius);
+    }
     for (const side of [0, 1] as const) {
+      const sent = data.targets?.[side], measured = data.measured_ee?.[side];
+      this.sent[side]!.visible = !!sent;
+      this.measured[side]!.visible = !!measured;
+      if (sent) this.sent[side]!.position.set(...sent);
+      if (measured) this.measured[side]!.position.set(...measured);
       const hand = side === 0 ? "right" : "left";
       const prediction = data.prediction;
       const points: XYZ[] = prediction

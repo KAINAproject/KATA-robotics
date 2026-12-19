@@ -342,7 +342,7 @@ def cup_replay_frames(config, phases):
     return refresh, protected
 
 
-def plan(config, reference, frame, output, source, *, handover_frame=None, detection=None):
+def plan(config, reference, frame, output, source, *, handover_frame=None, detection=None, on_ik_failure=None):
     phases = execution_phases(config, reference)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -395,16 +395,18 @@ def plan(config, reference, frame, output, source, *, handover_frame=None, detec
             # Reserve the original joint commands through the kettle and the post-kettle observation.
             commands, records = reference.joints.copy(), []
             for begin, end in ((0, protected[0]), (refresh + 1, len(commands))):
-                commands[begin:end], solved = solver.solve_trajectory(goals[begin:end], reference.joints[begin:end])
+                options = {} if on_ik_failure is None else dict(on_failure=lambda f, s, e: on_ik_failure(begin+f, s, e))
+                commands[begin:end], solved = solver.solve_trajectory(goals[begin:end], reference.joints[begin:end], **options)
                 records.extend({**row, 'frame': row['frame'] + begin} for row in solved)
         else:
-            commands, records = solver.solve_trajectory(goals, reference.joints)
+            options = {} if on_ik_failure is None else dict(on_failure=on_ik_failure)
+            commands, records = solver.solve_trajectory(goals, reference.joints, **options)
         times = timing(config, commands)
         np.savez_compressed(output / 'trajectory.npz', commands=commands, time_s=times,
                             ee_root_poses=goals, reference_ee_root_poses=reference.poses)
         dump(output / 'ik.json', {'solver': 'pinocchio', 'ee_frame': ROBOT_FRAME, 'frames': records})
-        report.update(status='ready', frames=len(commands), duration_seconds=float(times[-1]),
-                      max_ik_position_error_mm=max(row['position_error_m'] for row in records) * 1000,
+        report.update(status='ready' if on_ik_failure is None else 'preflight', frames=len(commands), duration_seconds=float(times[-1]),
+                      max_ik_position_error_mm=max((row['position_error_m'] for row in records), default=0.) * 1000,
                       urdf_sha256=sha(V4_URDF), joint_contract_sha256=sha(MODEL_SOURCE),
                       trajectory_sha256=sha(output / 'trajectory.npz'), planned_at_ns=str(time.time_ns()))
         return report

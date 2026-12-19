@@ -1,6 +1,10 @@
 .git
 .env
 **/__pycache__
-foxglove
 assets
 runs
+
+foxglove/*
+!foxglove/src/
+foxglove/src/*
+!foxglove/src/model.ts

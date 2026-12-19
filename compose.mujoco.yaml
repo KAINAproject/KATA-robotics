@@ -19,3 +19,4 @@ services:
       - ./foxglove/models:/models:ro
       - ./foxglove/src/assets/robotAsset.ts:/robotAsset.ts:ro
       - ./runs/mujoco:/output
+      - ./runs/mujoco/.gpu-slot:/kata-gpu-slot:ro

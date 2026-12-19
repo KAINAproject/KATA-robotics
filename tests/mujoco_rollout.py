@@ -21,6 +21,9 @@ def verify(run, config, policies):
     rows = [json.loads(line) for line in (run / "steps.jsonl").read_text().splitlines()]
     decisions = [r for r in rows if "prediction_local" in r]
     assert len(decisions) == summary["predictions"]
+    if not decisions and summary["status"] == "stopped":
+        assert rows[-1]["phase"] == "STOP: OPERATOR"
+        return
     if not decisions:
         assert summary["status"] == "target_not_detected"
         assert sum(r["phase"] == "TARGET NOT DETECTED" for r in rows) == config["detection_attempts"]

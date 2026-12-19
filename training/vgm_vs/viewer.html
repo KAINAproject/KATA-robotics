@@ -1,0 +1,63 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KATA | VGM-VS オープンループ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c141b;color:#eef4f5;font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1480px;margin:auto;padding:20px 3% 48px}header,.line,.buttons{display:flex;align-items:center;flex-wrap:wrap;gap:10px}header{justify-content:space-between}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:20px 0 8px}p{margin:.45em 0 1em}small,.muted{color:#a9bdc9;font-size:12px}
+button,select,a{font:inherit;color:inherit;border-radius:6px;padding:6px 10px;background:#1a2b38;border:1px solid #334959;cursor:pointer;text-decoration:none}
+select{max-width:100%}button:hover,a:hover,button.active,tr.selected{background:#204254;border-color:#68d8f1}button.active{box-shadow:inset 0 -3px #68d8f1}
+#models{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:16px 0}
+#models button{text-align:left;padding:10px 13px}strong{font-size:22px;font-weight:600}#models span{font-size:13px;color:#c8dbe3}
+.layout{display:grid;grid-template-columns:1.55fr 1fr;gap:14px;margin:12px 0}.panel{border:1px solid #2b3e4b;background:#131d26;border-radius:10px;overflow:hidden}
+#stage{height:clamp(315px,41vh,510px);position:relative;touch-action:none}#stage canvas{display:block;width:100%;height:100%}#msg{position:absolute;top:8px;left:16px;color:#ffd2a4;background:#131d26}
+.pad{padding:10px 14px}.pad label{white-space:nowrap}.images{display:grid;grid-template-columns:1fr 1fr;gap:8px}.images img{width:100%;margin-top:5px;border-radius:4px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.grid div{background:#192834;padding:8px;border-radius:5px}.orange{color:#ffb473}.green{color:#8be0a3}.cyan{color:#68d8f1}
+canvas.plot{display:block;width:100%;height:115px}#errors{height:134px}#frame{flex:1;min-width:140px}input{accent-color:#68d8f1}#vector,#sync{line-height:1.8}
+.axis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}th,td{border-bottom:1px solid #2c3f4b;padding:7px 10px}th{color:#9db4c4;font-size:12px}th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer}tbody tr:hover{background:#233643}td svg{vertical-align:middle}
+@media(max-width:950px){.layout,.axis{grid-template-columns:1fr}#models{grid-template-columns:repeat(2,1fr)}.grid strong{font-size:18px}.line,.buttons{gap:6px}}
+</style>
+<main>
+<header><h1>VGM-VS　手首画像からの把持姿勢予測</h1><div class="line"><a href="#list">全区間の一覧 ↓</a><a href="position_predictions.csv">CSV</a><a href="summary.json">評価 JSON</a></div></header>
+<p class="muted" id="intro"></p>
+<section id="comparePanel" hidden>
+<div class="line"><select id="variant" aria-label="予測モデル"></select><label style="color:#c6a4ff"><input type="checkbox" id="baseline" checked>修正前を重ねる</label><span id="deltaStats"></span></div>
+<div class="muted" style="margin-top:6px">修正②は、複数の学習実演がある所作で移動量と終点を別々に推定。学習実演が1本の場合は修正①と同じです。目標まで30 mm以内は実測掌と正解の距離で集計しました。</div>
+</section>
+<div id="models"></div>
+<div class="line"><select id="episode" aria-label="録画区間"></select><button id="prevClip">前の区間</button><button id="nextClip">次の区間</button><span id="aggregate"></span></div>
+<div class="layout">
+<div class="panel">
+<div id="stage"><span id="msg">読み込み中…</span></div>
+<div class="line pad">
+<select id="view" aria-label="視点"><option value="hand">手元</option><option value="all">全体</option><option value="top">上</option><option value="front">正面</option><option value="camera">D435</option></select>
+<button id="reset">視点を戻す</button>
+<label><input type="checkbox" id="robot" checked>実測ロボット</label>
+<label><input type="checkbox" id="cloud" checked>点群</label><label><input type="checkbox" id="env" checked>机・カメラ</label>
+<label><input type="checkbox" id="trail" checked>軌跡</label>
+</div>
+</div>
+<div class="panel pad">
+<div class="images"><div>現在の手首RGB<img id="wrist" alt="現在の観測"></div><div>学習側の目標画像<img id="ref" alt="固定した目標画像"></div></div>
+<div id="refLabel" class="muted"></div>
+<div class="grid" style="margin:10px 0"><div>位置誤差<br><strong id="err" class="orange"></strong> mm</div><div>回転誤差<br><strong id="rot"></strong> °</div><div>実測から目標<br><strong id="remain"></strong> mm</div></div>
+<div id="vector"></div><div id="baseErr" style="color:#c6a4ff"></div>
+<div class="line"><span class="orange">予測誤差 mm</span><label><input id="distance" type="checkbox" checked>実測から目標までの距離</label></div>
+<canvas class="plot" id="errors"></canvas>
+</div></div>
+<div class="line"><button id="play">▶ 再生</button><button id="back">−1</button><button id="next">+1</button><input id="frame" type="range" min="0" value="0" aria-label="観測フレーム"><b id="clock"></b><select id="speed" aria-label="再生速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><button id="worst">最大誤差へ</button><button id="last">最終へ</button></div>
+<div class="line" style="margin:12px 0"><label class="cyan"><input id="measured" type="checkbox" checked>実測掌</label><label class="green"><input id="target" type="checkbox" checked>正解の把持点</label><label class="orange"><input id="prediction" type="checkbox" checked>予測の把持点</label><small id="sync"></small></div>
+<details class="panel pad" style="margin-top:10px" id="ioPanel" open>
+<summary style="cursor:pointer"><b>このフレームの入力・出力と教師信号</b></summary>
+<div id="inputs" style="margin:6px 0"></div>
+<div id="prediction6" class="orange"></div><div id="teacher6" class="green"></div>
+<div class="muted">現在の掌を基準にした、把持時または接近終了時までの相対姿勢。回転は軸角ベクトルで表示。指の開閉や次の制御周期の指令は含みません。</div>
+<div id="nearCompare" style="margin-top:6px"></div><div class="muted" id="fitCompare"></div>
+</details>
+<div class="axis"><div class="panel pad">X　前方 (m)<canvas class="plot" id="x"></canvas></div><div class="panel pad">Y　左方 (m)<canvas class="plot" id="y"></canvas></div><div class="panel pad">Z　上方 (m)<canvas class="plot" id="z"></canvas></div></div>
+<p class="muted">各観測時刻の実測掌に予測した相対姿勢を適用。正解は各録画の把持時または接近終了時の実測掌。折れ線は各時刻で予測し直した終点で、ロボットの指令軌道ではありません。画像入力は学習側の固定画像と現在の手首RGBの2枚。D435は表示専用です。点群は同期差50 ms以内、机は配置の推定値がある場合だけ表示。座標系は R_shoulder_pitch_v4.0。グラフをクリックすると該当時刻に移動します。</p>
+<h2 id="list">未学習の全区間</h2>
+<p class="muted">行を選ぶと上の再生画面で開きます。右の曲線は共通の縦軸で位置誤差の推移を表示。末尾は各区間の最後の観測です。</p>
+<div class="panel scroll"><table><thead><tr><th>対象・録画</th><th>観測数</th><th>平均 mm</th><th>中央値 mm</th><th>P95 mm</th><th>最大 mm</th><th>末尾 mm</th><th>平均 °</th><th>位置誤差の推移</th></tr></thead><tbody id="rows"></tbody></table></div>
+</main>
+<script src="viewer.js"></script></html>

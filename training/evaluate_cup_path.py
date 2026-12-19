@@ -13,7 +13,7 @@ import torch
 from policies.reference_replay.pinocchio_ik import TablePinocchioIK
 from policies.wrist_dp.native_contract import prepare_jpeg_bytes
 from policies.wrist_dp.native_model import load_policy, model_inputs, predict_actions
-from policies.wrist_dp.yakancatch_left_path import load_path, palm_state
+from policies.wrist_dp.yakancatch_left_path import load_path
 from training.wrist_dp.train_yakancatch_left_path import errors
 from cup_path import DATA, WORK, checked, read, write
 
@@ -85,7 +85,7 @@ def evaluate(side):
         predictions = []
         for idx in np.array_split(ids, max(1,(len(ids)+31)//32)):
             features = torch.as_tensor(data['image'][idx], device='cuda')
-            state = torch.as_tensor(palm_state(data['palms'][idx]), device='cuda')
+            state = torch.as_tensor(model.state_features(data['palms'][idx]), device='cuda')
             # Production reuses the same noise realization separately for each observation.
             noise = torch.randn((1,10,6), generator=torch.Generator().manual_seed(seed)).cuda()
             predictions.extend(model.sample_with_noise(features, state, noise.expand(len(idx),-1,-1)).cpu().numpy())
@@ -94,7 +94,7 @@ def evaluate(side):
     scores = {label:metrics(pred,truth,valid) for label,pred in
               [('retrained',runs[0]), ('original_stereo',previous), ('hold_current',np.zeros_like(truth))]}
     if model.velocity_decay:
-        test_states = torch.as_tensor(palm_state(data['palms'][ids]), device='cuda')
+        test_states = torch.as_tensor(model.state_features(data['palms'][ids]), device='cuda')
         scores['recent_motion_only'] = metrics(model.motion_prior(test_states).cpu().numpy(), truth, valid)
     out = root/'evaluation'
     out.mkdir(exist_ok=True)

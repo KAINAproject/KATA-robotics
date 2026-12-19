@@ -1,0 +1,8 @@
+{
+  "id": "sadocomplete-kettle-pick",
+  "name": "ヤカンを取る（sadoComplete v0.1）",
+  "grasp_excerpt": {
+    "task": "sadocomplete",
+    "skill": "grasp-kettle-dp"
+  }
+}

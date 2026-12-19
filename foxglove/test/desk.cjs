@@ -25,7 +25,13 @@ test("the actual 900 mm tabletop edge follows the lateral anchor axis at any yaw
     const expectedUp = new Vector3(0, 0, 1).transformDirection(anchor);
     assert.ok(new Vector3(1, 0, 0).transformDirection(pose).distanceTo(expectedWidth) < 1e-10);
     assert.ok(new Vector3(0, 0, 1).transformDirection(pose).distanceTo(expectedUp) < 1e-10);
-    assert.ok(new Vector3().setFromMatrixPosition(pose).distanceTo(new Vector3(0.43, 0.04, -0.445)) < 1e-10);
+    assert.equal(pose.elements[14], -0.445);
+    const forward = new Vector3(expectedWidth.y, -expectedWidth.x, 0).normalize();
+    const pillarFront = Math.max(...[-0.05, 0.05].flatMap(x =>
+      [0, 0.1].map(y => forward.dot(new Vector3(x, y, 0)))));
+    const rimFront = Math.min(...[0, -0.025].map(z =>
+      forward.dot(new Vector3(0, 0.30, z).applyMatrix4(pose))));
+    assert.ok(Math.abs(rimFront - pillarFront) < 1e-10);
   }
 });
 

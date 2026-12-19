@@ -1,0 +1,26 @@
+{
+  "session": "20261210T143325Z-606af20c",
+  "session_id": "20261210T143325Z-606af20c",
+  "episode": 0,
+  "recording_manifest_sha256": "2629421fabdd3aaef612218264b77d4aa7b8b64983677f05c400a9603ff1da6a",
+  "parts": [
+    "9400581408a6d5f6591df27c0ecf75a7a79bb234f64ef67c1672746f1918d2cd"
+  ],
+  "origin_ns": 1796913205595885663,
+  "last_timestamp_ns": 1796913226944954785,
+  "fps": 50,
+  "frames": 1069,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 2134,
+  "first_joint_ns": 1796913205606189423,
+  "last_joint_ns": 1796913226942755642,
+  "max_gap_ns": {
+    "/joint_states": 35686363
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "3a49d94de30064e4c4a407e8c8d2e00c679f0994cbfa51b3e0a9acf58b32ba8b"
+  }
+}

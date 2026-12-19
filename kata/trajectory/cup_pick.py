@@ -114,6 +114,11 @@ def grasp(job, config, name, predict, stop):
         receipts.append(current)
         frames.append(frame)
         stamps.append(observed["stamps"])
+    if job["mode"] == "live":
+        from .grasp_path import settled_grasp_command
+        tolerance = config.get("grasp_control", {}).get("settled_radius_m", .005)
+        if settled_grasp_command(motion, solver, hand, after, config, goals[count, :3, 3], tolerance) is None:
+            raise ObservationUnavailable("茶碗への接近後に掌の静止を確認できませんでした")
     checksum = save_arrays(step_dir(job)/"predictions.npz", joint_predictions=predictions, root_poses=paths, frames=frames,
                            stamps_ns=stamps, commands=receipts)
     return dict(target=name, side=side, predictions=len(frames), horizon=20, checkpoint_sha256=spec["checkpoint_sha256"],

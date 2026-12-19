@@ -3,6 +3,7 @@ import fcntl
 import json
 from collections import Counter
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
@@ -12,11 +13,12 @@ from uuid import uuid4
 import zenoh
 from rosbags.rosbag2 import Reader
 from kaina_policy.integrations.ros2_cdr import KAINA_JOINT_STATE_NAMES, Ros2CdrCodec
+from kata.camera_topics import RGBD
 from kata.detection import RunSignal
 from kata.modules import read
 from kata.robot_io import RobotIO
 from kata.skill_dialog import SkillJob
-from kata.teaching_capture import record, REQUIRED
+from kata.teaching_capture import record, REQUIRED, RECOGNITION
 
 
 def main():
@@ -34,10 +36,20 @@ def main():
         (directory/"profiles/test.json").write_text(json.dumps(profile))
         cmd = pc.declare_subscriber(profile["zenoh"]["policy_command_key"],lambda s:commands.append(s.payload.to_bytes()))
         q = [i/100 for i in range(38)]
+        inference = Path(base) / str(uuid4())
+        (inference / "step-1").mkdir(parents=True)
+        (Path(base) / "latest.json").write_text(json.dumps(dict(run_id=inference.name)))
+        journal = inference / "tool-recognition.jsonl"
+        journal.write_text('{"time_ns":1,"event":"old"}\n')
         def publish():
             while not finished.wait(.012):
                 pc.put(profile["zenoh"]["joint_state_key"],codec.serialize_joint_state(KAINA_JOINT_STATE_NAMES,q))
                 p = directory/"teaching-progress.json"
+                if p.exists() and not (inference / "latest-observation.json").exists():
+                    with journal.open("a") as stream:
+                        print(json.dumps(dict(time_ns=time.time_ns(), event="detected", target="bowl")), file=stream)
+                    (inference / "step-1/operator-observation.json").write_text('{"objects":["bowl"]}')
+                    (inference / "latest-observation.json").write_text('{"step":1}')
                 if p.exists() and read(p)["counts"].get("/joint_states",0) >= 45:
                     (directory/"teaching-stop").touch()
         worker = Thread(target=publish)
@@ -55,6 +67,10 @@ def main():
             with Reader(directory/"teaching") as bag:
                 for c,ts,raw in bag.messages():
                     counts[c.topic] += 1
+                    if c.topic == RECOGNITION:
+                        packet = json.loads(codec.typestore.deserialize_cdr(raw,c.msgtype).data)
+                        assert packet["event"] in ("detected", "observation")
+                        continue
                     if counts[c.topic] != 1:
                         continue
                     msg = codec.typestore.deserialize_cdr(raw,c.msgtype)
@@ -66,7 +82,13 @@ def main():
                         assert json.loads(msg.data)["monotonic_ns"] > 0
                     else:
                         assert msg.format == "jpeg" and bytes(msg.data[:2]) == b"\xff\xd8"
+            assert counts[RECOGNITION] == 2, counts
             assert REQUIRED <= counts.keys() and dict(counts) == result["counts"], counts
+            gemini_topics = set(RGBD["gemini336"])
+            if "--d435-only" in sys.argv[1:]:
+                assert not gemini_topics.intersection(counts), counts
+            else:
+                assert gemini_topics <= counts.keys(), counts
             assert calls[0]=="open-teaching-feedback" and calls[-1]=="close-teaching-feedback",calls
             assert not commands and io.session is None and not io.teaching.subscriptions
             print("Teaching loopback",dict(counts),"physical/motion command messages",len(commands),flush=True)

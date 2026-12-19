@@ -148,12 +148,14 @@ def main():
         cups = Path(staging) / "cup-pick"
         cups.mkdir()
         cup_asset = cups / "observations.npz"
-        manifest = import_episode(root, out, cup_asset, config)
+        # Single-point policies get their recorded observations from the grasp-approaches archive.
+        bundle_grasps = {name: spec for name, spec in config["grasps"].items() if "recorded_depth" not in spec}
+        manifest = import_episode(root, out, cup_asset, dict(config, grasps=bundle_grasps))
         cup_checksum = digest(cup_asset)
         if cup_checksum != config["cup_pick"]["observation_sha256"]:
             raise ValueError(f"Tea bowl recording checksum differs: {cup_checksum}")
         cup_paths = {}
-        for name, spec in config["grasps"].items():
+        for name, spec in bundle_grasps.items():
             if spec["policy"] == "cup_path":
                 source = root / "outputs/wrist_dp" / spec["training_run"]
                 training = read(source/"training.json")

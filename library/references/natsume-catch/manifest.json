@@ -1,0 +1,30 @@
+{
+  "session": "NatsumeCatch",
+  "session_id": "20261213T060440Z-4d87b222",
+  "episode": 1,
+  "recording_manifest_sha256": "7e7bea03a9788abc11ecd4d47263a3708e15a4d414734b6b8a199d87bfc95500",
+  "segment": "segment_000001",
+  "parts": [
+    "3ba1cadc58e903beda707cd5da772de1d94bfce05d22b70ef4ef767e22a5c76f"
+  ],
+  "segment_closed_at": "2026-12-13T06:05:41.121650+00:00",
+  "segment_last_timestamp_ns": 1797141938840672854,
+  "origin_ns": 1797141910062093143,
+  "last_timestamp_ns": 1797141920562093143,
+  "fps": 50,
+  "frames": 526,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 1050,
+  "first_joint_ns": 1797141910074479801,
+  "last_joint_ns": 1797141920563654105,
+  "max_gap_ns": {
+    "/joint_states": 32340324
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "c5df15a605a9114c17a9e01f0f826691ed2d4b1617aef7c2fb156eee99fbadf1",
+    "grasp.json": "eca4f1d160725b8e85ebf86125b7e4f09fb396e88dfdf50f6fabaf629ee40f38"
+  }
+}

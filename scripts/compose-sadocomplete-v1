@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Compose the cup-and-kettle teaching onto the sadoComplete v0.1 timeline."""
+import argparse
+from hashlib import file_digest
+import json
+from pathlib import Path
+
+import numpy as np
+from policies.reference_replay.pinocchio_ik import ARM_INDICES, TablePinocchioIK
+from policies.reference_replay.segments import smoothstep
+
+from kata import taught
+from kata.grasp_geometry import first_entry, grasp_window
+from kata.trajectory.kettle_return import LEFT_FINGERS, fit_finger_release
+from kata.trajectory.taught_replay import retarget_grasp_section
+
+
+# Pairs are (sadoComplete v0.1 frame, CupYakan v2 frame). Each span starts
+# and ends at the ceremony's arm pose, except for the translated kettle grip.
+# Keep the ceremony's DP handoffs and bowl seating/release samples.
+KETTLE_RETURN_ARM = [[630, 259], [656, 259], [700, 303], [718, 303], [740, 325], [780, 325]]
+KETTLE_RETURN_FINGERS = [[700, 286], [718, 304], [740, 325], [780, 325]]
+SECTIONS = [
+    dict(action=1, side="right", frames=[[0, 0], [67, 25]]),
+    dict(action=1, side="right", frames=[[118, 57], [150, 75]]),
+    dict(action=2, side="right", frames=[[150, 75], [235, 101], [299, 120]]),
+    dict(action=3, side="left", frames=[[330, 144], [407, 163]]),
+    dict(action=4, side="left", frames=[[530, 198], [575, 229], [610, 243], [630, 259]]),
+    dict(action=5, side="left", frames=KETTLE_RETURN_ARM),
+    dict(action=6, side="left", frames=[[780, 325], [880, 354]]),
+    dict(action=6, side="left", frames=[[971, 382], [990, 390]]),
+    dict(action=7, side="left", frames=[[990, 390], [1110, 445], [1160, 487]]),
+    dict(action=8, side="left", frames=[[1160, 487], [1247, 507]]),
+    dict(action=8, side="left", frames=[[1283, 521], [1330, 539]]),
+]
+KETTLE_CONTACT = 195
+LAST_FRAME = 1330
+
+
+def warp_arm(commands, source, arm, frames):
+    for (first, begin), (last, end) in zip(frames, frames[1:]):
+        samples = np.linspace(begin, end, last - first + 1)
+        phase = smoothstep(np.linspace(0., 1., len(samples)))[:, None]
+        path = np.column_stack([np.interp(samples, np.arange(len(source)), joint) for joint in source[:, arm].T])
+        start, stop = commands[[first, last]][:, arm] - path[[0, -1]]
+        commands[first+1:last, arm] = (path + (1-phase)*start + phase*stop)[1:-1]
+
+
+def copy_kettle_return(commands, source):
+    frames, recorded = np.asarray(KETTLE_RETURN_ARM).T
+    first, begin, _, _, end, last = frames
+    arm = ARM_INDICES[1]
+    samples = np.rint(np.interp(np.arange(begin, end+1), frames, recorded)).astype(int)
+    commands[begin:end+1, arm] = source[samples[:, None], arm]
+    for lo, hi in ((first, begin), (end, last)):
+        phase = smoothstep(np.linspace(0., 1., hi-lo+1))[:, None]
+        start, finish = commands[[lo, hi]][:, arm]
+        commands[lo+1:hi, arm] = ((1-phase)*start + phase*finish)[1:-1]
+
+
+def warp_kettle_fingers(commands, source):
+    first = KETTLE_RETURN_ARM[0][0]
+    frames, recorded = np.asarray(KETTLE_RETURN_FINGERS).T
+    seated, opened, end, last = frames
+    # Preserve the grasp through seating, then replay the source opening in its original order.
+    samples = np.interp(np.arange(seated, last+1), frames, recorded)
+    fingers = np.column_stack([np.interp(samples, np.arange(len(source)), joint) for joint in source[:, LEFT_FINGERS].T])
+    closed, next_action = commands[[first, last]][:, LEFT_FINGERS]
+    commands[first:seated, LEFT_FINGERS] = closed
+    commands[seated:opened+1, LEFT_FINGERS] = fit_finger_release(fingers[:opened-seated+1], closed)
+    retreat = fingers[opened-seated:]
+    phase = smoothstep(np.linspace(0., 1., last-end+1))[:, None]
+    retreat[-len(phase):] += phase * (next_action-retreat[-len(phase):])
+    retreat[-1] = next_action
+    commands[opened:last+1, LEFT_FINGERS] = retreat
+
+
+def checksum(file):
+    with file.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def compose(root):
+    lib = root / "library"
+    profile = json.loads((lib / "profiles/sadocomplete.json").read_bytes())
+    source_profile = json.loads((lib / "profiles/sadocupyakan-v2.json").read_bytes())
+    source_pin = source_profile["reference"]["bundle_sha256"]
+    source_file = Path(source_profile["reference"]["bundle"]).name
+    source = json.loads(taught.checked(root / "assets/reference" / source_file, source_pin).read_bytes())
+    base = taught.asset(profile, "trajectory.npz")
+    if source["command_names"] != base["names"].tolist() or source["ee_frame"] != profile["ee_frame"]:
+        raise ValueError("Reference joint order or root coordinate frame differs")
+    original = base["commands"]
+    commands = original[:LAST_FRAME+1].copy()
+    source_commands = np.asarray(source["commands_rad"], dtype=float)
+    solver = TablePinocchioIK(np.eye(4), profile["ik"])
+    kettle = grasp_window(profile, "kettle", taught.ROOT)
+    first, contact, pickup = (kettle[key] for key in ("approach_frame", "grasp_frame", "recorded_until_frame"))
+    left = ARM_INDICES[1]
+    grasp_shift = solver.forward(source_commands[KETTLE_CONTACT])[1, :3, 3] - solver.forward(commands[contact])[1, :3, 3]
+    warp_arm(commands, source_commands, left, next(span["frames"] for span in SECTIONS if span["action"] == 3))
+    before = commands[first:pickup+2].copy()
+    palms = np.stack([solver.forward(q) for q in before])
+    commands[first:pickup+2] = retarget_grasp_section(
+        before, palms, first, before[0], kettle, grasp_shift, profile["rejoin_frames"], solver)
+    for span in SECTIONS:
+        if span["action"] not in (3, 5):
+            warp_arm(commands, source_commands, ARM_INDICES[("right","left").index(span["side"])], span["frames"])
+    copy_kettle_return(commands, source_commands)
+    warp_kettle_fingers(commands, source_commands)
+    poses = np.stack([solver.forward(q) for q in commands])
+    for name, hand in (("right-cup",0), ("kettle",1), ("left-cup",1)):
+        spec = grasp_window(profile, name, taught.ROOT)
+        start = spec["approach_frame"]
+        target = np.asarray(spec["grasp_xyz_m"]) + (grasp_shift if name == "kettle" else 0.)
+        entry = start + first_entry(poses[start:spec["grasp_frame"]+1, hand, :3,3], target, spec["entry_radius_m"])
+        if entry != spec["start_frame"]:
+            raise ValueError(f"{name} enters its DP window at {entry}, expected {spec['start_frame']}")
+    print("Kettle grasp offset (mm):", (1000*grasp_shift).round(2))
+    return profile, base, source, source_pin, commands, grasp_shift
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    profile, base, source, source_pin, commands, shift = compose(args.root)
+    dest = args.destination
+    dest.mkdir(parents=True, exist_ok=True)
+    archive = dest / "trajectory.npz"
+    np.savez_compressed(archive, names=base["names"], commands=commands, time_s=base["time_s"][:len(commands)])
+    frames, recorded = np.asarray(KETTLE_RETURN_ARM).T
+    finger_source_frames = np.asarray(KETTLE_RETURN_FINGERS)[:, 1]
+    durations = np.diff(recorded) / source["fps"]
+    durations[[0, 2, 4]] = [1., (finger_source_frames[1]-finger_source_frames[0])/source["fps"], 1.3]
+    kettle_reference = dict(frames=frames.tolist(), seconds=durations.tolist(),
+                            seated_frame=int(frames[2]), released_frame=int(frames[3]))
+    info = dict(base_sha256=profile["reference"]["bundle_sha256"], last_frame=LAST_FRAME,
+                ee_frame=profile["ee_frame"], source_bundle_sha256=source_pin,
+                source_episode=source["reference_episode"], sections=SECTIONS, kettle_contact_source_frame=KETTLE_CONTACT,
+                kettle_offset_m=shift.tolist(), kettle_return_reference=kettle_reference,
+                kettle_return_finger_frames=KETTLE_RETURN_FINGERS,
+                sha256={"trajectory.npz":checksum(archive)})
+    file = dest / "manifest.json"
+    file.write_text(json.dumps(info,indent=2)+"\n")
+    print("manifest sha256:", checksum(file))
+
+
+if __name__ == "__main__":
+    main()

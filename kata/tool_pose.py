@@ -7,6 +7,12 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 
+def kettle_scale(spec, radii):
+    model = spec["body_radii_m"]
+    xy = sum(radii[:2]) / sum(model[:2])
+    return np.array([xy, xy, radii[2] / model[2]])
+
+
 def rotation_between(a, b):
     """Shortest rotation carrying unit vector a to b, including the antipodal case."""
     cross = np.cross(a, b)

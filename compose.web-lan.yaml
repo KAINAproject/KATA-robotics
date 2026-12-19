@@ -1,0 +1,4 @@
+services:
+  web:
+    ports:
+      - "${KATA_WEB_LAN_IP:?LAN address required}:${KATA_WEB_PORT:-18991}:8080"

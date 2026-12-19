@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Install the checked deployment bundle for one of the dedicated approach skills."""
+import argparse
+from hashlib import file_digest, sha256
+from io import BytesIO
+import json
+from pathlib import Path
+from shutil import copyfileobj
+from tempfile import NamedTemporaryFile
+
+
+def digest(file):
+    with file.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def install(source, destination, expected):
+    if destination.exists() and digest(destination) == expected:
+        return
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
+        path = Path(tmp.name)
+        try:
+            copyfileobj(source, tmp)
+            tmp.flush()
+            if digest(path) != expected:
+                raise ValueError(f"Checksum mismatch for {destination.name}")
+            path.chmod(0o644)
+            path.replace(destination)
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def register(run):
+    root = Path(__file__).resolve().parents[1]
+    refs = root / "library/references"
+    index = json.loads((refs / "pickup-approaches.json").read_bytes())
+    metadata = run / "deployment.json"
+    deployment = json.loads(metadata.read_bytes())
+    name = deployment["skill"]
+    spec = index[name]
+    report = json.loads((run / "runtime-replay.json").read_bytes())
+    if (deployment["session"] != spec["session"] or deployment["target"] != spec["target"]
+            or report["skill"] != name or report["checkpoint_sha256"] != deployment["checkpoint_sha256"]
+            or digest(run/"runtime-replay.json") != deployment["runtime_replay_sha256"]
+            or digest(run/"training.json") != deployment["training_sha256"]
+            or digest(run/"dataset/manifest.json") != deployment["dataset_sha256"]):
+        raise ValueError("Recording, training, replay and deployment must identify the same run")
+    for source, file, sha, suffix in (
+        ("goal.pt", deployment["checkpoint_file"], deployment["checkpoint_sha256"], "goal.pt"),
+        ("replay.npz", deployment["replay"]["file"], deployment["replay"]["sha256"], "replay.npz"),
+    ):
+        if file != f"pickup-{name}-{sha[:12]}-{suffix}":
+            raise ValueError("Invalid content-addressed artifact name")
+        with (run/source).open("rb") as stream:
+            install(stream, root/"assets/sadocomplete"/file, sha)
+    # Publish the pointer only after both immutable files are in place.
+    location = run.resolve()
+    deployment["training_run"] = str(location.relative_to(root) if location.is_relative_to(root) else location)
+    result = (json.dumps(deployment, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+    install(BytesIO(result), refs/f"pickup-{name}.json", sha256(result).hexdigest())
+    print(f"approach-{name}-dp  {deployment['checkpoint_sha256']}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    register(parser.parse_args().run)

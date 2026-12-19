@@ -1,0 +1,21 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KATA ｜ 把持直前の位置推定</title>
+<style>
+*{box-sizing:border-box}body{background:#091523;color:#e9f4ff;font:14px/1.6 system-ui;margin:22px auto;width:95%;max-width:1440px}
+header,nav,footer,.key{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{margin:3px 0;font-size:23px;flex:1}small{letter-spacing:2px;color:#89a5c5}
+p,footer{color:#adc3d7}select,button{background:#172c41;color:#fff;border:1px solid #39536b;border-radius:8px;padding:7px 11px;font:inherit;cursor:pointer}
+button:hover{background:#294765}button:disabled{opacity:.4}main{display:grid;grid-template-columns:60% 1fr;gap:18px}#stage{height:57vh;min-height:400px;position:relative;overflow:hidden;background:#132339;border-radius:12px}
+#wrist{position:absolute;left:12px;bottom:12px;width:28%;border-radius:8px;border:1px solid #4b6277}
+#msg{position:absolute;left:12px;top:10px;color:#d1e4f4;background:#0b1627cb;padding:6px 10px;border-radius:6px}
+aside{min-width:0}aside canvas{height:11vh;min-height:72px;width:100%;display:block}
+nav{margin:12px 0}input{accent-color:#69dec9;flex:1}#time{font-variant-numeric:tabular-nums}#score{font-size:17px}strong{color:#5ce4c3}.key{margin:11px 0 15px}.key span{white-space:nowrap}b{color:#ffad74}
+@media(max-width:850px){main{grid-template-columns:1fr}#stage{height:48vh}h1{min-width:80%}}
+</style>
+<small>KATA　 /　 D435 + WRIST　 /　 RECORDED OBSERVATIONS</small>
+<header><h1>指を閉じる直前の掌位置を予測</h1><select id="episode"></select><select id="method"><option value="vs">VS 切替時のモデル</option><option value="memory">履歴付き残差</option><option value="guided4">教示で補正したDP3</option><option value="hold">現在位置を維持</option></select><button id="zoom">手元</button><button id="reset">全体</button></header>
+<div class="key"><span style="color:#74afff">● 現在の実測</span><span style="color:#5ce4c3">● 教師の把持点</span><span style="color:#ffad74">● 選択モデル</span><span style="color:#d495ff">● DP3の4点目</span>　白い点はD435入力、左下は手首画像</div>
+<main><div id="stage"><img id="wrist"><div id="msg"></div></div><aside><div id="score"></div><canvas></canvas><canvas></canvas><canvas></canvas><canvas></canvas></aside></main>
+<nav><button id="play">再生</button><input type="range" id="frame" min="0"><span id="time"></span><button id="switch">VS切替</button><button id="last">閉じる直前</button></nav>
+<footer>画面をドラッグして回転、ホイールで拡大。グラフはロボット座標系での終点予測と位置誤差。破線は切替時刻。各時刻に実測関節で再計算し、最後の観測は教師時刻の1つ前で止めています。</footer>
+<p>テスト20本と検証20本。指の屈曲から推定した把持点と比較しています。DP3は通常の4点先予測で、同じ終点専用のモデルではありません。切替前も比較用に予測を表示します。ここでは実際に動かした場合の軌道や把持成否は分かりません。</p>
+<script>const scenes=/*SCENES*/,robot=/*ROBOT*/;</script><script>/*APP*/</script></html>

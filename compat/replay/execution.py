@@ -1,5 +1,6 @@
 """Bounded one-shot native execution. Used only by explicit run and home commands."""
 from pathlib import Path
+import logging
 import threading
 import time
 import numpy as np
@@ -11,12 +12,12 @@ from kaina_policy.interfaces.kaina import KAINA_COMMAND_NAMES
 from .pinocchio_ik import TablePinocchioIK
 
 
-from kata.commands import CommandStream, home_speed
+from kata.commands import CommandStream, home_speed, joints_stationary
 
 
 def move_to_start(target, settings, stop, stream, send, *, wait_for_settle=True,
                   skip_if_close=True, phase='reference_start'):
-    """Move smoothly to the reference joints, optionally waiting for measured convergence."""
+    """Move smoothly to the reference joints and verify a short or full quiet window."""
     end=time.monotonic()+settings['connect_timeout_seconds']
     while True:
         if stop.is_set():raise InterruptedError('Replay stopped')
@@ -33,35 +34,41 @@ def move_to_start(target, settings, stop, stream, send, *, wait_for_settle=True,
     remaining = float(np.max(np.abs(target - current)))
     if skip_if_close and not wait_for_settle and remaining < tolerance and (speed is None or remaining <= speed * period):
         send(target, phase, time.monotonic())
-        return
-    duration = settings['home_min_seconds']
-    if speed is not None:
-        duration = max(duration, 1.875 * remaining / speed)
-    origin=time.monotonic();tick=0
-    while tick*period<=duration+period:
-        t=min(1.,tick*period/duration);w=t**3*(10+t*(-15+6*t))
-        send(current+w*(target-current),phase,origin+tick*period);tick+=1
-    if not wait_for_settle:
-        return
+    else:
+        duration = settings['home_min_seconds']
+        if speed is not None:
+            duration = max(duration, 1.875 * remaining / speed)
+        origin=time.monotonic();tick=0
+        while tick*period<=duration+period:
+            t=min(1.,tick*period/duration);w=t**3*(10+t*(-15+6*t))
+            send(current+w*(target-current),phase,origin+tick*period);tick+=1
+    wait_stationary(target, settings, stop, stream, send, phase,
+                    seconds=settings['settle_seconds'] if wait_for_settle else .3)
+
+
+def wait_stationary(target, settings, stop, stream, send, phase, *, seconds):
+    period = 1. / settings['command_hz']
+    tolerance = settings.get('home_tolerance_rad', .05)
     timeout = settings.get('home_settle_timeout_seconds', 10.)
     settle_deadline = None if timeout is None else time.monotonic() + timeout
-    converged_at = None
+    samples = []
+    after = time.monotonic_ns()
     while True:
         if stop.is_set():
             raise InterruptedError('Replay stopped')
-        error = np.abs(stream.feedback() - target)
+        measured, stamp = stream.feedback_sample()
         now = time.monotonic()
-        worst = int(np.argmax(error))
-        if error[worst] < tolerance:
-            if converged_at is None:
-                converged_at = now
-            elif now - converged_at >= settings['settle_seconds']:
-                return
-        else:
-            converged_at = None
+        if stamp > after and joints_stationary(samples, stamp, measured, seconds=seconds,
+                                               spread_rad=settings.get('return_stationary_spread_rad', .01),
+                                               hz=settings['command_hz']):
+            error = np.abs(measured - target)
+            worst = int(np.argmax(error))
+            if error[worst] > tolerance:
+                logging.warning("%s で静止。%s の誤差 %.3f rad（目安 %.3f rad）", phase,
+                                KAINA_COMMAND_NAMES[worst], error[worst], tolerance)
+            return
         if settle_deadline is not None and now >= settle_deadline:
-            raise RuntimeError(f'Reference start pose did not settle: {KAINA_COMMAND_NAMES[worst]} '
-                               f'error {error[worst]:.3f} rad, tolerance {tolerance:.3f} rad')
+            raise RuntimeError(f"{phase} の後に関節実測の静止を確認できませんでした")
         send(target, phase + '_settle', now + period)
 
 
@@ -163,11 +170,12 @@ def execute(config, plan_directory, stop, scene_check, replay=None, *, return_ho
             replay(commands, times, stream, send)
         else:
             origin=time.monotonic();tick=0
-            while tick*period<=times[-1]+settings['settle_seconds']:
+            while tick <= int(np.ceil(times[-1] / period)):
                 t=min(tick*period,times[-1]);index=min(np.searchsorted(times,t,side='right')-1,len(times)-2)
                 weight=np.clip((t-times[index])/(times[index+1]-times[index]),0,1)
                 target=commands[index]*(1-weight)+commands[index+1]*weight
                 send(target,'replay',origin+tick*period);tick+=1
+        wait_stationary(stream.previous, settings, stop, stream, send, 'replay', seconds=settings['settle_seconds'])
         if return_home:
             if stop.is_set():
                 raise InterruptedError('Replay stopped')

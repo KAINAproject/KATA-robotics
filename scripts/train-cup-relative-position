@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Offline training for cup approach from the wrist view and the palm-relative D435 center.
+set -euo pipefail
+parents='^(prepare-ceremony-kettle|relabel-kettle-ee|prepare-(mask|(left-)?goal|(left-)?tea-goal|kettle-yakancatch)|refit-(utensil|left-cup))$'
+if [[ $# -lt 2 || $# -gt 3 || ! "$2" =~ ^(prepare-ceremony-kettle|relabel-kettle-ee|prepare|prepare-mask|prepare-(left-)?goal|prepare-(left-)?tea-goal|prepare-kettle-goal|prepare-kettle-yakancatch|check-kettle-goal|check-kettle-candidate|check-left-cup|train-chasen-mask|prepare-chakin|prepare-chasen|prepare-pickup|check-pickup|prepare-bowl|train-bowls|check-bowls|refit-(utensil|left-cup)|check-utensil|train-goal|train|evaluate)$ ||
+      ( "$2" =~ $parents && $# != 3 ) ||
+      ( "$2" == prepare-pickup && ( $# != 3 || ! "${3:-}" =~ ^(chasen|tall-tea-bowl|flat-tea-bowl)$ ) ) ||
+      ( "$2" == prepare-bowl && ( $# != 3 || ! "${3:-}" =~ ^(right|left|left-approach)$ ) ) ||
+      ( $# == 3 && ! "$2" =~ $parents && "$2" != prepare-pickup && "$2" != prepare-bowl && ( "$2" != train || ! "$3" =~ ^(right|left)$ ) ) ]]; then
+  echo "Bowl models: prepare-bowl {right|left|left-approach} in each output, then train-bowls and check-bowls in their parent" >&2
+  echo "Dedicated approach: $0 OUTPUT_DIRECTORY prepare-pickup {chasen|tall-tea-bowl|flat-tea-bowl}, then train-goal and check-pickup" >&2
+  echo "Usage: $0 OUTPUT_DIRECTORY {prepare|prepare-mask RGB_RUN|prepare-[left-]goal MASK_RUN|prepare-[left-]tea-goal GOAL_RUN|prepare-kettle-goal|prepare-kettle-yakancatch KETTLE_RUN|relabel-kettle-ee LIVE_MASK_RUN|prepare-ceremony-kettle YAKANCATCH_RUN|check-kettle-goal|check-kettle-candidate|check-left-cup|train-chasen-mask|prepare-chakin|prepare-chasen|refit-utensil|refit-left-cup EVALUATION_RUN|check-utensil|train-goal|train [right|left]|evaluate}" >&2
+  exit 2
+fi
+kata=$(cd "$(dirname "$0")/.." && pwd)
+platform=$(realpath "${KAINA_PLATFORM:-$kata/../kaina-policy-platform}")
+parent=$(realpath "${KATA_CUP_PARENT:-$kata/assets/training-results/wrist-dp-d435-2s-20261207-jMiizZ}")
+mkdir -p "$1"
+work=$(realpath "$1")
+extra=()
+if [[ "$2" == prepare-ceremony-kettle ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  extra=(-v "$(realpath -e "$3"):/kettle-run:ro" -v "$kata/library:/kata/library:ro"
+         -v "$platform/policies/common/shared_memory.py:/project/policies/common/shared_memory.py:ro"
+         -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro")
+  args=(/source/training/prepare_ceremony_kettle.py)
+elif [[ "$2" == relabel-kettle-ee ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  extra=(-v "$(realpath -e "$3"):/kettle-run:ro" -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro")
+  args=(/source/training/relabel_kettle_ee.py)
+elif [[ "$2" == prepare ]]; then
+  image=${KATA_PERCEPTION_IMAGE:-kata-perception:v2}
+  args=(/source/training/prepare_cup_relative_position.py)
+elif [[ "$2" == prepare-goal || "$2" == prepare-left-goal ]]; then
+  image=${KATA_PERCEPTION_IMAGE:-kata-perception:v2}
+  mask_run=$(realpath -e "$3")
+  extra=(-v "$mask_run:/mask-run:ro" -e "MASK_RUN_HOST=$mask_run")
+  args=(/source/training/train_cup_grasp_position.py prepare)
+  if [[ "$2" == prepare-left-goal ]]; then args+=(left); fi
+elif [[ "$2" == train-chasen-mask || "$2" == prepare-chakin || "$2" == prepare-chasen || "$2" == prepare-pickup || "$2" == check-pickup || "$2" == prepare-bowl || "$2" == train-bowls || "$2" == check-bowls || "$2" == refit-utensil || "$2" == refit-left-cup || "$2" == check-utensil ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  extra=(-v "$platform/kaina_policy/integrations/table_geometry.py:/project/kaina_policy/integrations/table_geometry.py:ro"
+         -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro"
+         -v "$platform/policies/common/shared_memory.py:/project/policies/common/shared_memory.py:ro"
+         -v "$platform/data/wrist_dp/chakincatch_path_1000ms_v1:/chakin-path:ro" -v "$kata/library:/kata/library:ro")
+  case "$2" in
+    prepare-bowl)
+      args=(/source/training/prepare_bowl_grasps.py "$3")
+      if [[ "$3" == left-approach ]]; then
+        extra+=(-v "$kata/runs:/runs:ro")
+        args=(/source/training/prepare_left_bowl_approach.py)
+      fi ;;
+    train-bowls|check-bowls)
+      args=(/source/training/train_bowl_family.py "$2")
+      if [[ "$2" == check-bowls ]]; then extra+=(-v "$kata/runs:/runs:ro"); fi ;;
+    prepare-pickup) args=(/source/training/prepare_pickup_approach.py "$3") ;;
+    check-pickup) args=(/source/training/check_pickup_approach.py) ;;
+    train-chasen-mask) args=(/source/training/train_chasen_mask.py) ;;
+    refit-utensil|refit-left-cup)
+      extra+=(-v "$(realpath -e "$3"):/evaluation-run:ro")
+      args=(/source/training/prepare_utensil_grasp.py "$2") ;;
+    check-utensil)
+      args=(/source/tests/kettle_final_replay.py /work)
+      if [[ -n "${KATA_CHECK_PROFILE:-}" ]]; then
+        extra+=(-v "$(realpath -e "$KATA_CHECK_PROFILE"):/candidate.json:ro")
+        args+=(--profile /candidate.json)
+      fi ;;
+    *) args=(/source/training/prepare_utensil_grasp.py "${2#prepare-}") ;;
+  esac
+elif [[ "$2" == train-goal ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  args=(/source/training/train_cup_grasp_position.py train)
+elif [[ "$2" == check-kettle-goal || "$2" == check-kettle-candidate || "$2" == check-left-cup ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  extra=(-v "$kata/library:/kata/library:ro"
+         -v "$platform/policies/common/shared_memory.py:/project/policies/common/shared_memory.py:ro"
+         -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro")
+  args=(/source/tests/kettle_final_replay.py /work)
+  if [[ "$2" == check-kettle-candidate ]]; then
+    args+=(--candidate)
+  elif [[ "$2" == check-left-cup && -n "${KATA_CHECK_PROFILE:-}" ]]; then
+    extra+=(-v "$(realpath -e "$KATA_CHECK_PROFILE"):/candidate.json:ro")
+    args+=(--candidate --profile /candidate.json)
+  fi
+elif [[ "$2" == prepare-kettle-goal || "$2" == prepare-kettle-yakancatch ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  extra=(-v "$platform/kaina_policy/integrations/table_geometry.py:/project/kaina_policy/integrations/table_geometry.py:ro"
+         -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro")
+  args=(/source/training/prepare_kettle_grasp_position.py)
+  if [[ "$2" == prepare-kettle-yakancatch ]]; then
+    kettle_run=$(realpath -e "$3")
+    extra+=(-v "$kettle_run:/kettle-run:ro" -v "$platform/data/wrist_dp/yakancatch_left_path_1000ms_v1:/yakan-path:ro"
+            -v "$platform/policies/common/shared_memory.py:/project/policies/common/shared_memory.py:ro")
+    args=(/source/training/prepare_kettle_yakancatch.py)
+  fi
+elif [[ "$2" == prepare-tea-goal || "$2" == prepare-left-tea-goal ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  goal_run=$(realpath -e "$3")
+  extra=(-v "$goal_run:/goal-run:ro" -e "GOAL_RUN_HOST=$goal_run"
+         -v "$platform/kaina_policy/integrations/table_geometry.py:/project/kaina_policy/integrations/table_geometry.py:ro"
+         -v "$platform/kaina_policy/integrations/msg:/project/kaina_policy/integrations/msg:ro")
+  args=(/source/training/prepare_tea_grasp_position.py)
+  if [[ "$2" == prepare-left-tea-goal ]]; then
+    args+=(left)
+    extra+=(-v "$platform/policies/common/shared_memory.py:/project/policies/common/shared_memory.py:ro")
+  fi
+elif [[ "$2" == prepare-mask ]]; then
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  rgb_run=$(realpath -e "$3")
+  extra=(-v "$rgb_run:/rgb-run:ro" -e "RGB_RUN_HOST=$rgb_run")
+  args=(/source/training/prepare_masked_cup_position.py)
+else
+  image=${KATA_TRAIN_IMAGE:-kata-wrist-dp:v3}
+  args=(/source/training/train_cup_relative_position.py "${@:2}")
+fi
+docker run --rm --network none --runtime nvidia --user "$(id -u):$(id -g)" \
+  -e SOURCE_GIT="$(git -C "$kata" rev-parse HEAD)" -e SOURCE_DIRTY="$(git -C "$kata" status --short)" \
+  -e IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$image")" \
+  -e PYTHONPATH=/source:/kata:/project:/app:/app/tools:/opt/kata-pin/lib/python3.12/site-packages:/reference/visual_servo_dp:/reference/visual_servo_dp/runtime_packages:/reference/d435-sam3 \
+  -v "$kata:/source:ro" -v "$parent:/parent:ro" -v "$kata/assets/reference:/reference:ro" \
+  -v "$kata/foxglove/src/model.ts:/app/foxglove/inference-control-panel/src/model.ts:ro" \
+  -v "$kata/assets/reference/KAINA_metal_v4.urdf:/app/deployments/anchorreplay/KAINA_metal_v4.urdf:ro" \
+  -v "$kata/assets/encoder:/encoder:ro" -v "$kata/assets/sadocomplete:/sadocomplete:ro" \
+  -v "$kata/assets/upstream:/project/.cache/diffusion-policy-native1280-20261124:ro" \
+  -v "$kata/vendor/policies/wrist_dp/anchor_grasp_io.py:/project/policies/wrist_dp/anchor_grasp_io.py:ro" \
+  -v "$kata/vendor/policies/wrist_dp/yakancatch_left_path.py:/project/policies/wrist_dp/yakancatch_left_path.py:ro" \
+  -v "$kata/compat/replay/pick_place_vision.py:/project/policies/reference_replay/pick_place_vision.py:ro" \
+  -v "$platform/training/wrist_dp/train_yakancatch_left_path.py:/project/training/wrist_dp/train_yakancatch_left_path.py:ro" \
+  -v "$platform/data/wrist_dp/cup_pick_ee15cm_20261202:/cup-data:ro" \
+  -v "$platform/data/recordings:/recordings:ro" -v "$work:/work" "${extra[@]}" \
+  --entrypoint python "$image" -u "${args[@]}"

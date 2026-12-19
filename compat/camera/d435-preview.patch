@@ -1,0 +1,31 @@
+--- realsense_shared_memory_publisher.py
++++ realsense_shared_memory_publisher.py
+@@ -13,6 +13,7 @@
+ import pyrealsense2 as rs
+ 
+ from kaina_policy.pointcloud import crop_organized_image
++from d435_preview import PreviewWriter, preview_path
+ from shared_memory import SharedMemoryFrameStore
+ 
+ 
+@@ -103,6 +104,7 @@
+     LOG.info("publishing D435 frames to shared memory %s", args.name)
+     count = 0
+     started = time.monotonic()
++    preview = PreviewWriter(preview_path(args.name))
+     try:
+         while not stopping:
+             frames = align.process(pipeline.wait_for_frames(timeout_ms=2000))
+@@ -115,9 +117,11 @@
+             host_timestamp_ns = time.time_ns()
+             host_monotonic_ns = time.monotonic_ns()
+             color = np.asanyarray(color_frame.get_data())
++            rgb = Image.frombytes("RGB", (color.shape[1], color.shape[0]), np.ascontiguousarray(color), "raw", "BGR")
++            preview.write(rgb, host_timestamp_ns, host_monotonic_ns)
+             depth = np.asanyarray(depth_frame.get_data()).copy()
+             encoded = io.BytesIO()
+-            Image.fromarray(color[:, :, ::-1], mode="RGB").save(encoded, format="JPEG", quality=args.jpeg_quality)
++            rgb.save(encoded, format="JPEG", quality=args.jpeg_quality)
+             vertices = pointcloud.calculate(depth_frame).get_vertices()
+             points = np.asanyarray(vertices).view(np.float32).reshape(-1, 3)
+             points = crop_organized_image(

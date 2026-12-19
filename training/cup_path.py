@@ -19,7 +19,7 @@ from kata.cup_grasp_mask import cup_masks
 from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
 from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
 from policies.reference_replay.pinocchio_ik import TablePinocchioIK
-from policies.wrist_dp.anchor_grasp_io import anchor_grasp_io
+from policies.wrist_dp.anchor_grasp_io import RELATIVE_PALM, anchor_grasp_io
 from policies.wrist_dp.ee_mask_resnet import precision_context
 from policies.wrist_dp.yakancatch_left_path import load_wrist_encoder
 from training.wrist_dp.cache_cupmovev3_umi_servo import ENCODER, ENCODER_DIGEST
@@ -193,7 +193,8 @@ def prepare():
         train = WORK/side/'training'
         train.mkdir(exist_ok=True)
         write(WORK/side/'config.json', dict(profile=profile, grasp_side=side, dataset=str(out), run=str(train),
-              preparer='/source/training/cup_path.py', horizon=10, epochs=96, batch_size=64, learning_rate=.0008,
+              preparer='/source/training/cup_path.py', observation_pose=RELATIVE_PALM,
+              horizon=10, epochs=96, batch_size=64, learning_rate=.0008,
               seed=140, unet_dims=[32,64,96], diffusion_steps=32, ddim_ticks=[31,26,22,17,13,8,4,0],
               sample_seeds=[156,31,67,293], step_ns=STEP_NS, inference_entry_radius_m=.10,
               training_radius_m=.15, selection='development episodes only, mean position mm + 1.5*rotation deg',

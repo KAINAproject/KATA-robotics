@@ -12,6 +12,15 @@ from .teaching_events import digest
 
 ROOT = Path(__file__).resolve().parents[1]
 INFER = ROOT / "scripts/infer-teaching-events"
+# The trace-only extractor change sends byte-identical prompts, images, schemas and options.
+# Keep verified annotations for that exact revision. Any later extractor edit gets its own key.
+EQUIVALENT_EXTRACTORS = {
+    # Only Ollama keep_alive changed from "30m" to -1. The inference inputs are identical.
+    "12ecbbc1500c42452ec799f37c6bb02bb6ac49482d58a0e45fef4d7c593ada50":
+        "b21462b58124b7ac2b4e832e0ecc54d7829891875658f1d6ff3f4de72c0a0f8f",
+    "ca857c8ac3d8654bb6c67261cafd287d9caf4e766437cb0fd9526fd2c2c7efbc":
+        "b21462b58124b7ac2b4e832e0ecc54d7829891875658f1d6ff3f4de72c0a0f8f",
+}
 
 
 def evidence_key(evidence, model_digest):
@@ -20,7 +29,9 @@ def evidence_key(evidence, model_digest):
     vessels = evidence/"vessel-positions.json"
     if vessels.is_file():
         files.append(vessels)
-    return sha256(json.dumps([model_digest, *(digest(f) for f in files)]).encode()).hexdigest()
+    hashes = {f:digest(f) for f in files}
+    hashes[INFER] = EQUIVALENT_EXTRACTORS.get(hashes[INFER], hashes[INFER])
+    return sha256(json.dumps([model_digest, *hashes.values()]).encode()).hexdigest()
 
 
 def run_stage(command, stop, log):
@@ -62,7 +73,7 @@ def teaching_evidence(task, profile, bundle, stop):
     return evidence
 
 
-def resolve_teaching(task, profile, library, bundle, cache, tag, stop, *, evidence=None):
+def resolve_teaching(task, profile, library, bundle, cache, tag, stop, *, evidence=None, trace=None, subject=None, allow_inference=True):
     spec = task["teaching_events"]
     if evidence is None:
         evidence = teaching_evidence(task, profile, bundle, stop)
@@ -91,11 +102,14 @@ def resolve_teaching(task, profile, library, bundle, cache, tag, stop, *, eviden
         if source.exists() and receipt.exists() and digest(source) == read(receipt)["sha256"]:
             return load_teaching(source, profile, bundle), dict(visual_source="cache", evidence_key=key,
                                                                 annotation_sha256=digest(source))
+        if not allow_inference:
+            raise RuntimeError("一致する教示解析がありません。make live で事前準備してください")
         log = out/"inference.log"
+        trace_args = ["--skill-log", str(trace.path), "--task-label", subject or task["name"]] if trace else []
         for mode in ("holds","tilts"):
             context = ["--hold-events", str(out/"holds/qwen.raw.json")] if mode == "tilts" else []
             run_stage([str(INFER), str(evidence), str(out/mode), "--mode",mode, *context,
-                       "--model",tag["name"],"--endpoint","http://qwen-model:11434"], stop, log)
+                       "--model",tag["name"],"--endpoint","http://qwen-model:11434", *trace_args], stop, log)
         run_stage(["-m","kata.teaching_events",str(out/"holds/qwen.raw.json"),str(evidence),str(bundle),
                    str(source),"--author",tag["name"],"--library",str(library),"--profile",task["profile"],
                    "--tilt-review",str(out/"tilts/qwen.raw.json")], stop, log)

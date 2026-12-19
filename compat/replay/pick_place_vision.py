@@ -5,10 +5,13 @@ import numpy as np
 
 from kaina_policy.foreground_pointcloud import depth_rays, rigid_matrix
 from kaina_policy.integrations.table_geometry import plane_fit
-from scipy import ndimage
+from scipy import ndimage, optimize
 
 
 from kata.detection import NoTarget
+
+
+SAMPLE_STRIDE = 2
 
 
 def components(points, voxel=.006):
@@ -39,7 +42,7 @@ def components(points, voxel=.006):
     return point_labels, records
 
 
-def choose_component(points, predicate, name, *, cap_mask=None):
+def component_selection(points, predicate, name, *, cap_mask=None):
     voxel = .006
     labels, records = components(points, voxel=voxel)
     candidates = sorted((row for row in records if predicate(row)), key=lambda row: -row['voxels'])
@@ -56,7 +59,12 @@ def choose_component(points, predicate, name, *, cap_mask=None):
     if not candidates or ambiguous:
         raise NoTarget(f'D435: expected one visible {name} in its workspace; found {len(candidates)} candidates')
     best = candidates[0]
-    return points[labels == best['label']], best
+    return labels == best['label'], best
+
+
+def choose_component(points, predicate, name, *, cap_mask=None):
+    selected, record = component_selection(points, predicate, name, cap_mask=cap_mask)
+    return points[selected], record
 
 
 def upright_pose(center, x_axis, normal):
@@ -68,17 +76,245 @@ def upright_pose(center, x_axis, normal):
     return pose
 
 
-def tabletop_pixels(frame, robot_from_d435, settings):
+def depth_table_plane(x, y, z, workspace):
+    """Fit tabletop height in the depth image, starting with its dominant height band."""
+    # Fit on a sparse image grid. The bowl mask below uses the full detector grid.
+    x, y, z, workspace = (image[::4, ::4] for image in (x, y, z, workspace))
+    visible = workspace & (z > -.53) & (z < -.34)
+    if visible.sum() < 100:
+        raise NoTarget('D435: insufficient tabletop depth in the workspace')
+    x, y, z = x[visible], y[visible], z[visible]
+    counts, edges = np.histogram(z, bins=np.linspace(-.53, -.34, 39))
+    i = int(counts.argmax())
+    residual = z - (edges[i] + edges[i + 1]) / 2
+    design = np.column_stack((x, y, np.ones(len(z))))
+    min_support = max(45, .12 * len(z))
+
+    def fit_band(residual, width, minimum):
+        inliers = np.abs(residual) < width
+        if inliers.sum() < minimum:
+            raise NoTarget('D435: insufficient tabletop support')
+        coefficients, _, rank, _ = np.linalg.lstsq(design[inliers], z[inliers], rcond=None)
+        if rank < 3:
+            raise NoTarget('D435: tabletop depth does not span a plane')
+        a, b, c = coefficients
+        length = np.linalg.norm([a, b, 1.])
+        normal = np.array([-a, -b, 1.]) / length
+        residual = z - (a * x + b * y + c)
+        rms_mm = float(np.sqrt(np.mean(residual[inliers]**2)) * 1000 / length)
+        return residual, inliers.sum(), dict(normal=normal.tolist(), plane_offset=float(-c / length), plane_rms_mm=rms_mm)
+
+    for _ in range(2):
+        residual, support, plane = fit_band(residual, .012, min_support)
+    if plane['plane_rms_mm'] > 5:
+        # Raised mats and nearby edges can skew the broad band. Refine against the
+        # main surface only when most of the original support still agrees.
+        min_support = max(min_support, .70 * support)
+        for width in (.008, .007):
+            residual, _, plane = fit_band(residual, width, min_support)
+    if plane['plane_rms_mm'] > 5 or plane['normal'][2] < np.cos(np.deg2rad(3)):
+        raise NoTarget('D435: tabletop depth exceeds the plane fit tolerance')
+    return plane
+
+
+def depth_height_image(frame, robot_from_d435, settings):
+    """Project aligned Z16 pixels into the common tabletop frame, preserving image connectivity."""
+    height, width = frame['height'], frame['width']
+    intrinsics = frame['calibration']['color_intrinsics']
+    if (width, height) != (intrinsics['width'], intrinsics['height']):
+        raise ValueError('D435: depth image dimensions differ from calibration')
+    scale = frame['depth_scale']
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError('D435: invalid depth scale')
+    raw = np.ndarray((height, width), dtype='<u2', buffer=frame['depth_z16'], strides=(frame['depth_stride'], 2))
+    depth = raw[::SAMPLE_STRIDE, ::SAMPLE_STRIDE].astype(np.float32) * scale
+    rays = depth_rays(frame['calibration'], stride=SAMPLE_STRIDE)
+    mount = rigid_matrix(robot_from_d435).astype(np.float32)
+    x, y, z = (depth * (rays @ axis[:3]) + axis[3] for axis in mount[:3])
+    lo, hi = settings['workspace_xy_m']
+    workspace = ((depth > .15) & (depth < 1.2) & (lo[0] <= x) & (x <= hi[0]) & (lo[1] <= y) & (y <= hi[1]))
+    plane = depth_table_plane(x, y, z, workspace)
+    normal = np.asarray(plane['normal'])
+    above = normal[0] * x + normal[1] * y + normal[2] * z + plane['plane_offset']
+    return x, y, z, depth, workspace, above, plane
+
+
+def kettle_bodies(xyz, foreground, camera, plane, settings, *, closing, opening, projected_support=False):
+    close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (closing, closing))
+    open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (opening, opening))
+    connected = cv2.morphologyEx(foreground.astype(np.uint8), cv2.MORPH_CLOSE, close_kernel)
+    connected = cv2.morphologyEx(connected, cv2.MORPH_OPEN, open_kernel)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(connected)
+    candidates = []
+    radii = np.asarray(settings['body_radii_m'])
+    scale = radii[0] / radii
+    for label in range(1, count):
+        u, v, w, h, area = stats[label]
+        if area < settings['min_pixels']:
+            continue
+        roi = np.s_[v:v+h, u:u+w]
+        pixels = foreground[roi] & (labels[roi] == label)
+        if pixels.sum() < settings['min_pixels']:
+            continue
+        points = np.column_stack([axis[roi][pixels] for axis in xyz])
+        xy_min, xy_max = settings['body_workspace_xy_m']
+        visible = np.median(points, axis=0)
+        if np.any(visible[:2] < xy_min) or np.any(visible[:2] > xy_max):
+            continue
+        # The median of visible metal is on the camera-facing wall. Fit the center
+        # behind it. A robust surface fit excludes protruding spout and stand pixels.
+        sample = points[::max(1,len(points)//900)].astype(float)
+        sight = visible - camera
+        guess = visible + .7*radii[0]*sight/np.linalg.norm(sight)
+        def residual(center):
+            return np.linalg.norm((sample-center)*scale, axis=1) - radii[0]
+        fit = optimize.least_squares(residual, guess, loss='cauchy', f_scale=.005, max_nfev=60)
+        center = fit.x
+        errors = abs(np.linalg.norm((points-center)*scale,axis=1)-radii[0])
+        inliers = errors <= settings['surface_tolerance_m']
+        if (not fit.success or inliers.sum() < settings['min_pixels']
+                or np.any(center[:2] < xy_min) or np.any(center[:2] > xy_max)):
+            continue
+        bounds = np.quantile(points[inliers], [.02,.98],axis=0)
+        if np.any(bounds[1]-bounds[0] < settings['min_visible_body_span_m']):
+            continue
+        # Convex kettle walls face the camera. The inner surface of the adjacent
+        # waste bowl can fit the same radius, but its visible wall is behind its center.
+        front = np.mean(((points[inliers]-center)*scale**2) @ (camera-center) > 0)
+        if front < settings['min_front_surface_fraction']:
+            continue
+        min_fraction = settings['min_surface_fraction']
+        if inliers.mean() < min_fraction:
+            if not projected_support:
+                continue
+            # In scaled coordinates the ellipsoid is a sphere. A depth ray
+            # outside that sphere's silhouette belongs to its surroundings.
+            rays = (points-camera)*scale
+            eye = (camera-center)*scale
+            closest = -(rays @ eye) / np.sum(rays**2, axis=1)
+            radius = radii[0] + settings['surface_tolerance_m']
+            silhouette = (closest > 0) & (np.linalg.norm(eye + closest[:, None]*rays, axis=1) <= radius)
+            if np.count_nonzero(inliers & silhouette) < max(settings['min_pixels'], min_fraction*silhouette.sum()):
+                continue
+        candidates.append((center, points, dict(body_radii_m=radii.tolist(), front_surface_fraction=float(front),
+                           pixels=int(inliers.sum()), bounds=bounds.tolist(),
+                           surface_rmse_m=float(np.sqrt(np.mean(errors[inliers]**2))), table_plane=plane)))
+    return candidates
+
+
+def localize_depth_kettle(frame, robot_from_d435, settings, *, on_surface=None, images=None, reference_center=None):
+    """Fit the rounded kettle body to its measured depth surface on the rear-left tabletop."""
+    if frame['calibration'].get('recorded_depth_alignment') != 'color':
+        raise ValueError('D435: expected color-aligned kettle depth')
+    x, y, z, _, workspace, above, plane = images if images is not None else depth_height_image(frame, robot_from_d435, settings)
+    low, high = settings['body_surface_height_m']
+    foreground = workspace & (above > low) & (above < high)
+    camera = rigid_matrix(robot_from_d435)[:3,3]
+    candidates = kettle_bodies((x, y, z), foreground, camera, plane, settings, closing=5, opening=5)
+    if not candidates:
+        # Separate a body joined to the stand or nearby foreground by a narrow depth bridge.
+        candidates = kettle_bodies((x, y, z), foreground, camera, plane, settings,
+                                   closing=3, opening=11, projected_support=True)
+    if reference_center is not None:
+        # Match the support level of the recorded body, including a kettle placed directly on the mat.
+        reference = np.asarray(reference_center, dtype=float)
+        radius = settings['body_radii_m']
+        candidates = [row for row in candidates if abs(row[0][2] - reference[2]) <= radius[2]]
+        if len(candidates) > 1:
+            candidates.sort(key=lambda row: np.linalg.norm(row[0] - reference))
+            if np.linalg.norm(candidates[1][0] - reference) - np.linalg.norm(candidates[0][0] - reference) > radius[0]:
+                candidates = candidates[:1]
+    if len(candidates) != 1:
+        raise NoTarget(f'D435深度でやかん本体を一意に特定できません（候補{len(candidates)}件）')
+    center, points, quality = candidates[0]
+    if reference_center is not None:
+        quality.update(reference_body_center_m=reference.tolist(), shift_from_recording_m=(center-reference).tolist())
+    if on_surface:
+        on_surface(points, center, quality)
+    return center, quality
+
+
+def depth_bowl_surface(images, focal_length, settings, center_y_m):
+    """Find a single bowl surface in the aligned depth image."""
+    x, y, z, depth, workspace, above, _ = images
+    min_height, max_height = settings['cup_height_m']
+    foreground = workspace & (above > min_height) & (above < max_height)
+    # Close small depth holes for connectivity. Only measured pixels contribute to the pose.
+    connected = cv2.morphologyEx(foreground.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    if contact_width := settings.get('cup_contact_width_m'):
+        # A finger touching the rim can join the whole hand to the bowl. Fill holes in
+        # the silhouette so missing interior depth does not split the bowl itself.
+        cell_width = SAMPLE_STRIDE * np.median(depth[workspace]) / focal_length
+        radius = max(1, round(contact_width / (2 * cell_width)))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+        silhouette = ndimage.binary_fill_holes(connected).astype(np.uint8)
+        connected = cv2.morphologyEx(silhouette, cv2.MORPH_OPEN, kernel)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(connected, connectivity=8)
+    y_min, y_max = center_y_m
+    diameter_min, diameter_max = settings['cup_diameter_m']
+    candidates = []
+    for label in range(1, count):
+        u, v, w, h, area = stats[label]
+        if area < 24:
+            continue
+        roi = np.s_[v:v+h, u:u+w]
+        pixels = foreground[roi] & (labels[roi] == label)
+        if np.count_nonzero(pixels) < 24:
+            continue
+        px, py, pz = (axis[roi][pixels] for axis in (x, y, z))
+        bounds = np.array([np.quantile(axis, [.02, .98]) for axis in (px, py, pz)]).T
+        center = bounds.mean(axis=0)
+        dx, dy, dz = bounds[1] - bounds[0]
+        diameter = max(dx, dy)
+        if not (y_min <= center[1] <= y_max and diameter_min < diameter < diameter_max
+                and min(dx, dy) > .65 * diameter and dz > .024):
+            continue
+        # An open bowl has a recessed center. A raised hand can have the same footprint.
+        radius = np.hypot((px-center[0]) / (.5*dx), (py-center[1]) / (.5*dy))
+        heights = above[roi][pixels]
+        rim_range = settings.get('cup_rim_height_m')
+        if rim_range is not None and not rim_range[0] <= np.quantile(heights, .98) < rim_range[1]:
+            continue
+        inner = heights[radius < .52]
+        rim = heights[(radius > .75) & (radius < 1.1)]
+        if len(inner) >= 8 and len(rim) >= 8 and np.median(rim) - np.median(inner) > .008:
+            candidates.append((label, center, bounds))
+    if len(candidates) != 1:
+        raise NoTarget(f'D435: expected one bowl in the depth image; found {len(candidates)}')
+    label, center, bounds = candidates[0]
+    return center, bounds, foreground & (labels == label)
+
+
+def localize_depth_cup(frame, robot_from_d435, settings, *, handover=False, on_selection=None, on_surface=None, images=None):
+    """Select the bowl as a connected region of the aligned Z16 image."""
+    if images is None:
+        images = depth_height_image(frame, robot_from_d435, settings)
+    x, y, z, _, _, _, plane = images
+    normal = np.asarray(plane['normal'])
+    region = 'handover_object_y_m' if handover else 'right_object_y_m'
+    center, bounds, selected = depth_bowl_surface(
+        images, frame['calibration']['color_intrinsics']['fx'], settings, settings[region])
+    if on_selection is not None:
+        on_selection(selected)
+    tx, ty = settings['table_anchor_xy_m']
+    tz = -(normal[0] * tx + normal[1] * ty + plane['plane_offset']) / normal[2]
+    name = 'handover_cup' if handover else 'right_cup'
+    forward = np.array([1., 0., 0.])
+    anchors = {name: upright_pose(center, forward, normal), 'table': upright_pose([tx, ty, tz], forward, normal)}
+    quality = dict(table_plane=plane, cup_detection={'source': 'depth'})
+    quality[name] = dict(center=center.tolist(), bounds=bounds.tolist(), pixels=int(selected.sum()))
+    if on_surface:
+        on_surface(np.column_stack([axis[selected] for axis in (x, y, z)]), center, quality)
+    return anchors, quality
+
+
+def tabletop_points(frame, robot_from_d435, settings):
     robot_from_d435 = rigid_matrix(robot_from_d435)
     width, height = int(frame['width']), int(frame['height'])
     depth = np.ndarray((height, width), dtype='<u2', buffer=frame['depth_z16'],
-                       strides=(frame['depth_stride'], 2))[::2, ::2]
-    rgb = cv2.imdecode(np.frombuffer(frame['color'], np.uint8), cv2.IMREAD_COLOR)
-    if rgb is None or rgb.shape[:2] != (height, width):
-        raise ValueError('D435: RGB and aligned depth dimensions differ')
-    hsv = cv2.cvtColor(rgb[::2, ::2], cv2.COLOR_BGR2HSV)
+                       strides=(frame['depth_stride'], 2))[::SAMPLE_STRIDE, ::SAMPLE_STRIDE]
     optical_z = depth.astype(np.float32) * frame['depth_scale']
-    optical = depth_rays(frame['calibration']) * optical_z[..., None]
+    optical = depth_rays(frame['calibration'], stride=SAMPLE_STRIDE) * optical_z[..., None]
     xyz = optical @ robot_from_d435[:3, :3].T + robot_from_d435[:3, 3]
     lo, hi = settings['workspace_xy_m']
     workspace = ((optical_z > .15) & (optical_z < 1.2)
@@ -89,6 +325,15 @@ def tabletop_pixels(frame, robot_from_d435, settings):
     plane = plane_fit(optical[possible_table], robot_from_d435)
     normal = np.asarray(plane['normal'])
     above = xyz @ normal + plane['plane_offset']
+    return xyz, workspace, above, plane
+
+
+def tabletop_pixels(frame, robot_from_d435, settings):
+    rgb = cv2.imdecode(np.frombuffer(frame['color'], np.uint8), cv2.IMREAD_COLOR)
+    if rgb is None or rgb.shape[:2] != (int(frame['height']), int(frame['width'])):
+        raise ValueError('D435: RGB and aligned depth dimensions differ')
+    hsv = cv2.cvtColor(rgb[::SAMPLE_STRIDE, ::SAMPLE_STRIDE], cv2.COLOR_BGR2HSV)
+    xyz, workspace, above, plane = tabletop_points(frame, robot_from_d435, settings)
     return xyz, hsv, workspace, above, plane
 
 
@@ -142,8 +387,18 @@ def localize(frame, robot_from_d435, settings):
     return transforms, quality
 
 
-def localize_cup(frame, robot_from_d435, settings, *, handover=False):
-    xyz, hsv, workspace, above, plane = tabletop_pixels(frame, robot_from_d435, settings)
+def localize_cup(frame, robot_from_d435, settings, *, handover=False, cup_mask=None, on_selection=None, on_surface=None):
+    if cup_mask is None:
+        xyz, hsv, workspace, above, plane = tabletop_pixels(frame, robot_from_d435, settings)
+        cup_pixels = hsv[..., 2] < settings.get('cup_value_max', 110)
+    else:
+        if cup_mask.shape != (frame['height'], frame['width']) or cup_mask.dtype != np.bool_:
+            raise ValueError('D435: cup mask and aligned depth dimensions or type differ')
+        if not cup_mask.any():
+            raise NoTarget('D435: no tea bowl in the color image')
+        xyz, workspace, above, plane = tabletop_points(frame, robot_from_d435, settings)
+        cup_pixels = cup_mask[::SAMPLE_STRIDE, ::SAMPLE_STRIDE]
+
     normal = np.asarray(plane['normal'])
     x, y = settings['table_anchor_xy_m']
     z = -(normal[0] * x + normal[1] * y + plane['plane_offset']) / normal[2]
@@ -151,8 +406,8 @@ def localize_cup(frame, robot_from_d435, settings, *, handover=False):
     region = 'handover_object_y_m' if handover else 'right_object_y_m'
     y_min, y_max = settings[region]
     min_height, max_height = settings['cup_height_m']
-    mask = (workspace & (xyz[..., 1] >= y_min) & (xyz[..., 1] <= y_max)
-            & (above > min_height) & (above < max_height) & (hsv[..., 2] < 110))
+    mask = (workspace & cup_pixels & (xyz[..., 1] >= y_min) & (xyz[..., 1] <= y_max)
+            & (above > min_height) & (above < max_height))
     diameter_min, diameter_max = settings['cup_diameter_m']
 
     def is_cup(row):
@@ -161,7 +416,14 @@ def localize_cup(frame, robot_from_d435, settings, *, handover=False):
                 and min(width, depth) > .65 * max(width, depth) and height > .024)
 
     label = 'cup between the hands' if handover else 'cup on the right'
-    _, cup = choose_component(xyz[mask], is_cup, label)
+    selected, cup = component_selection(xyz[mask], is_cup, label)
     pose = upright_pose(np.asarray(cup['center']), np.array([1., 0., 0.]), normal)
     name = 'handover_cup' if handover else 'right_cup'
-    return {name: pose, 'table': table}, {name: cup, 'table_plane': plane}
+    if on_selection is not None:
+        pixels = np.zeros_like(mask)
+        pixels[mask] = selected
+        on_selection(pixels)
+    quality = {name: cup, 'table_plane': plane}
+    if on_surface:
+        on_surface(xyz[mask][selected], pose[:3, 3], quality)
+    return {name: pose, 'table': table}, quality

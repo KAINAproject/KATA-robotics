@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Import measured DP handoffs, fixed depth landmarks and wrist observations for sadocomplete v2."""
+import argparse
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from rosbags.rosbag2 import Reader
+from kaina_policy.integrations.ros2_cdr import Ros2CdrCodec
+from kaina_policy.interfaces.kaina import KAINA_POLICY_JOINT_NAMES
+from policies.reference_replay.pick_place_vision import localize_depth_cup, localize_depth_kettle
+from policies.reference_replay.pinocchio_ik import TablePinocchioIK
+
+from kata import taught
+from kata.grasp_geometry import DEPTH_LANDMARKS, first_entry
+from kata.operator_observation import camera_mount
+from kata.recorded_grasps import aligned, checked, digest
+from kata.tasks import TaskCatalog
+from kata.utensil_depth import localize_utensil
+
+
+# Ceremony frames at approach, just before the first recorded finger closure, and after the grip.
+WINDOWS = {"right-cup": (0, 92, 127), "kettle": (330, 496, 529),
+           "left-cup": (780, 923, 980), "chasen": (1600, 1767, 1793)}
+
+
+def recording_parts(root, source, info):
+    if "source_file" in info:
+        path = root / "runs" / "chasen" / "teaching" / Path(info["source_file"]).name
+        return [(checked(path, info["parts"][0]), info["parts"][0])], None
+    folder = root / "assets/recordings" / source["session"]
+    session = json.loads(checked(folder / "manifest.json", info["recording_manifest_sha256"]).read_bytes())
+    calibration = session["cameras"]["d435"]["calibration"]
+    parts = []
+    for part in session["segments"]:
+        if part["episode_index"] == source["episode"]:
+            path, = (folder / part["name"]).glob("*.mcap")
+            parts.append((checked(path, part["sha256"]), part["sha256"]))
+    if [checksum for _, checksum in parts] != info["parts"]:
+        raise ValueError("The wrist and trajectory recordings differ")
+    return parts, calibration
+
+
+def depth_center(bag, codec, config, mount, name, start, calibration):
+    channels = {c.topic:c for c in bag.connections}
+    until = start + 400_000_000
+    if calibration is None:
+        for ch, _, raw in bag.messages([channels["/kaina/camera/frame_metadata"]], start=start, stop=until):
+            meta = json.loads(codec.typestore.deserialize_cdr(raw, ch.msgtype).data)
+            if meta["camera"] == "d435":
+                calibration = meta["calibration"]
+                break
+    for ch, stamp, raw in bag.messages([channels["/camera/center/depth/image_raw"]], start=start, stop=until):
+        msg = codec.typestore.deserialize_cdr(raw, ch.msgtype)
+        if calibration is None or msg.is_bigendian or msg.encoding.lower() not in ("16uc1","mono16"):
+            raise ValueError("Expected calibrated color-aligned Z16 teaching")
+        frame = dict(width=msg.width, height=msg.height, depth_stride=msg.step, depth_z16=msg.data,
+                     calibration=calibration, depth_scale=calibration["depth_scale"])
+        if name == "kettle":
+            xyz, _ = localize_depth_kettle(frame, mount, config["planning"])
+        elif name == "chasen":
+            xyz, _ = localize_utensil(frame, mount, config["planning"], name)
+        else:
+            left = name == "left-cup"
+            poses, _ = localize_depth_cup(frame, mount, config["planning"], handover=left)
+            xyz = poses["handover_cup" if left else "right_cup"][:3, 3]
+        return stamp, xyz.tolist()
+
+
+def import_windows(root, assets):
+    catalog = TaskCatalog(root / "library")
+    config = catalog.profile_config("sadocompletev2.0", "sadocomplete")
+    config.pop("measured_grasps_sha256", None)
+    commands = taught.trajectory(config)["commands"]
+    solver = TablePinocchioIK(np.eye(4), config["ik"])
+    codec = Ros2CdrCodec()
+    parent = assets / "grasp-approaches"
+    parent.mkdir(exist_ok=True, parents=True)
+    with TemporaryDirectory(dir=parent) as tmp:
+        out = Path(tmp)/"content"
+        out.mkdir()
+        rows, recordings = {}, {}
+        for name, (begin, contact, end) in WINDOWS.items():
+            source = config["recorded_grasp"] if name == "chasen" else config["recorded_sections"][0]
+            info = taught.bundle({"reference":source})
+            pin = source["bundle_sha256"]
+            if pin not in recordings:
+                recordings[pin] = recording_parts(root, source, info)
+            parts, cal = recordings[pin]
+            cfg = json.loads((root/"library/profiles/sadocomplete.json").read_bytes())["grasps"][name]
+            side = cfg["side"]
+            hand = ("right", "left").index(side)
+            xyz = np.stack([solver.forward(q)[hand, :3, 3] for q in commands[begin:contact+1]])
+            radius = cfg.get("entry_radius_m", config["grasp_control"]["entry_radius_m"])
+            entry = begin + first_entry(xyz, xyz[-1], radius)
+            ceremony, measured = np.asarray(source["frame_pairs"]).T
+            def stamp(frame):
+                return info["origin_ns"] + round(np.interp(frame, ceremony, measured) / source["fps"] * 1e9)
+            depth_at, lo, hi = stamp(begin), stamp(entry) - 350_000_000, stamp(end) + 350_000_000
+            kind = "cup" if name.endswith("cup") else "utensil" if name == "chasen" else "kettle"
+            sensor = json.loads((root/"library"/(kind+"-grasp-d435.json")).read_bytes())
+            mount_file = root/"assets/reference"/sensor["reference"]["robot_camera_prior"]
+            checked(mount_file, sensor["mount_sha256"])
+            mount = camera_mount(sensor, mount_file.parent)
+            shot, joints, images = None, {}, {}
+            wrist = "/camera/wrist/"+side+"/rgb"
+            for path, checksum in parts:
+                with Reader(path) as bag:
+                    if shot is None and bag.start_time < depth_at+400_000_000 and depth_at < bag.end_time:
+                        depth = depth_center(bag, codec, sensor, mount, name, depth_at, cal)
+                        if depth:
+                            t, center = depth
+                            shot = dict(depth_ns=t, mcap_sha256=checksum,
+                                        landmark=DEPTH_LANDMARKS.get(name, "bowl_center"))
+                    channels = [c for c in bag.connections if c.topic in {wrist, "/joint_states"}]
+                    for ch, t, data in bag.messages(channels, start=lo-60_000_000, stop=hi+60_000_000):
+                        if ch.topic == "/joint_states":
+                            joints[t] = codec.deserialize_joint_state(data, KAINA_POLICY_JOINT_NAMES)["joint_positions"]
+                        elif lo <= t <= hi:
+                            images[t] = codec.deserialize_compressed_image(data)["data"]
+            if shot is None or not images:
+                raise ValueError(f"Missing recorded depth or wrist observations for {name}")
+            stamps = np.array(sorted(images), dtype=np.int64)
+            joint_times = sorted(joints)
+            q, valid = aligned(stamps, np.array(joint_times), np.array([joints[t] for t in joint_times]))
+            stamps, q = stamps[valid], q[valid]
+            if stamps[0] > stamp(entry)-125_000_000 or stamps[-1] < stamp(end) or np.max(np.diff(stamps)) > 125_000_000:
+                raise ValueError(f"Incomplete wrist history for {name}")
+            frames = [images[t] for t in stamps]
+            dest = out/(name+"-wrist.npz")
+            np.savez(dest, stamps=stamps, joints=q, offsets=np.cumsum([0]+[len(f) for f in frames]),
+                     jpegs=np.frombuffer(b"".join(frames), dtype=np.uint8))
+            rows[name] = dict(side=side, source_sha256=pin, frame_pairs=source["frame_pairs"],
+                              approach_frame=begin, start_frame=entry, grasp_frame=contact,
+                              recorded_until_frame=end, grasp_xyz_m=xyz[-1].tolist(), entry_radius_m=radius,
+                              recorded_depth=shot, reference_center_m=center, wrist_sha256=digest(dest))
+            print(name, entry, contact, end, np.round(center, 4), len(stamps), flush=True)
+        manifest = out/"manifest.json"
+        manifest.write_text(json.dumps(dict(ee_frame=config["ee_frame"], grasps=rows), sort_keys=True, indent=2)+"\n")
+        checksum = digest(manifest)
+        dest = parent/checksum
+        if dest.exists():
+            for file in out.iterdir():
+                checked(dest/file.name, digest(file))
+        else:
+            out.rename(dest)
+        print(checksum)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("/kata"))
+    parser.add_argument("--assets", type=Path, default=taught.ROOT)
+    args = parser.parse_args()
+    import_windows(args.root, args.assets)

@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>茶筅 DP3 ｜ オープンループ</title>
+<style>
+body{background:#0c1624;color:#ecf5ff;margin:2vw auto;width:94%;max-width:1480px;font:15px system-ui}
+section,header,footer{display:flex;align-items:center;gap:14px}h2{margin:6px 0;flex:1}small,p{color:#b4c9dc}small{letter-spacing:2px}select,button{background:#1c3049;border:1px solid #45627d;color:white;padding:8px 12px;border-radius:8px;font:inherit}
+#stage{width:62%;height:56vh;min-height:370px;background:#132339;border-radius:14px;overflow:hidden}
+aside{flex:1;min-width:0}aside canvas{width:100%;height:12vh;display:block}footer{margin:16px 0}input{accent-color:#5adace;flex:1}strong{color:#ffaf78;font-size:22px}b{color:#65e2cb}
+</style>
+<small>KATA　 /　 SADOCOMPLETE V2.7　 /　 OPEN LOOP</small>
+<header><h2>所作11　茶筅の把持</h2><select id="episode"></select><select id="epoch"><option>5</option><option selected>16</option><option>30</option></select> epoch <button id="reset">全体表示</button></header>
+<p><b>● 実測の右EE</b>　 <span style="color:#ffad74">● DP3の予測</span>　 白い点はD435入力　｜　実測関節によるロボット表示。各観測から最大16点先までを表示。</p>
+<section><div id="stage"></div><aside><strong id="error"></strong><canvas></canvas><canvas></canvas><canvas></canvas><canvas></canvas></aside></section>
+<footer><button id="play">再生</button><input type="range" id="frame" min="0"><span id="time"></span><button id="zoom">手元表示</button></footer>
+<p>グラフはロボット座標系での次の1点。縦線は現在の観測時刻。ドラッグで回転、ホイールで拡大。表示中のロボットは録画の実測値で、予測からのIK再現ではありません。</p>
+<script>const scenes=/*SCENES*/,robot=/*ROBOT*/;</script><script>/*APP*/</script>

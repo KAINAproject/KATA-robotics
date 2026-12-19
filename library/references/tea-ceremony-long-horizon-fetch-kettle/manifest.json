@@ -1,0 +1,26 @@
+{
+  "session": "20261210T133857Z-2d4ca058_tea_ceremony_long_horizon_fetch_kettle",
+  "session_id": "20261210T133857Z-2d4ca058",
+  "episode": 0,
+  "recording_manifest_sha256": "6975db4b10b223f985b494388b5d6529db7fe7a569277056592f2cc745595512",
+  "parts": [
+    "70f877310f00511c129fc945af19524a38c5e91b19a8f198812c061ec45945f7"
+  ],
+  "origin_ns": 1796909937450955037,
+  "last_timestamp_ns": 1796909962266701529,
+  "fps": 50,
+  "frames": 1242,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 2479,
+  "first_joint_ns": 1796909937492598819,
+  "last_joint_ns": 1796909962265339457,
+  "max_gap_ns": {
+    "/joint_states": 42371134
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "c431d84e3186a8fa0da7b015d9b4394a1ee6c323176aec01be41fed08e375c9b"
+  }
+}

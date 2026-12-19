@@ -63,9 +63,8 @@ def verify(url, runs, failure=None):
         events = [json.loads(line) for line in (directory / "skill-calls.jsonl").read_text().splitlines()]
         assert any(e["skill"] == "stop-motion" and e["event"] == "return" for e in events)
         if failure == "target_not_detected":
-            assert run["error"]["attempts"] == 3 and run["error"]["source"] == "手首DP（right）"
-            frames = [e["stamp_ns"] for e in events if e["skill"] == "observe-wrist-history" and e["event"] == "return"]
-            assert len(frames) == 3 and frames[0] < frames[1] < frames[2]
+            assert run["error"]["attempts"] == 3 and run["error"]["source"] == "茶碗（右手首）"
+            assert any(e["skill"] == "observe-grasp-wrist" and e["event"] == "error" for e in events)
         log = directory / "robot-io.jsonl"
         size = log.stat().st_size
         time.sleep(.15)
@@ -127,8 +126,20 @@ def check_replay(run, directory):
     plan = results[1]
     assert plan["frames"] == 540 and plan["array_sha256"] == GOLDEN, plan
     assert results[9]["observed_ns"] > results[8]["sent_ns"]
+    # Saved Hub checkpoints evaluated with the eager model on the two recorded wrist pairs.
+    expected_paths = json.loads((Path(__file__).parent / "fixtures/sadocupyakan-cup-path.json").read_bytes())
+    profile = json.loads((directory / "profiles/sadocupyakan-v2.json").read_bytes())
     for side, row in (("right", results[6]), ("left", results[11])):
-        assert row["recorded_prediction"] == {"side":side, "position_difference_mm":0., "rotation_difference_deg":0.}
+        if profile.get("cup_pick", {}).get("waypoint_selection") not in ("first", "first_unreached"):
+            assert row["recorded_prediction"] == {"side":side, "position_difference_mm":0., "rotation_difference_deg":0.}
+            continue
+        spec = profile["grasps"][side + "-cup"]
+        assert row["horizon"] == spec["horizon"] == 10 and row["checkpoint_sha256"] == spec["checkpoint_sha256"]
+        assert row["recorded_prediction"]["side"] == side
+        path = np.asarray(row["recorded_prediction"]["palm_local_path"])
+        assert path.shape == (10, 6)
+        np.testing.assert_allclose(path[:, :3], np.asarray(expected_paths[side])[:, :3], rtol=0, atol=.0001)
+        np.testing.assert_allclose(path[:, 3:], np.asarray(expected_paths[side])[:, 3:], rtol=0, atol=.002)
     io = run["io"]
     assert io["samples"] >= 2500 and io["segments"] == 9 and not io["robot_commands_sent"] and io["fault"] is None, io
     journal = [json.loads(line) for line in (directory / "robot-io.jsonl").read_text().splitlines()]
@@ -148,7 +159,7 @@ def check_replay(run, directory):
         np.testing.assert_array_equal(actual[-1], commands[last])
         np.testing.assert_allclose(actual, expected_q, rtol=0, atol=1e-5)
     print(f"Web dry-run {run['run_id']}: 14 direct skills, 540x38 samples identical to baseline, both GPU predictions "
-          f"identical, all seven motion intervals verified at 50 Hz, {io['samples']} simulated ticks, 0 physical commands",
+          f"verified, all seven motion intervals verified at 50 Hz, {io['samples']} simulated ticks, 0 physical commands",
           flush=True)
 
 

@@ -16,16 +16,18 @@ class TeachingSessions:
         self.worker = None
         self.closed = False
         self.current = {"state": "idle"}
-        if self.index.exists():
+        try:
             self.directory = runner.runs / str(UUID(read(self.index)["run_id"]))
             self.current = read(self.directory / "teaching.json")
-            if self.current["state"] in {"recording", "saving"}:
-                receipt = self.directory / "step-1" / "result.json"
-                if receipt.exists():
-                    self.current.update(state="saved", **read(receipt))
-                else:
-                    self.current.update(state="interrupted", message="録画中に Executor が再起動しました")
-                self.save()
+        except FileNotFoundError:
+            pass  # Archived teaching recordings leave no active recording on startup.
+        if self.current["state"] in {"recording", "saving"}:
+            receipt = self.directory / "step-1" / "result.json"
+            if receipt.exists():
+                self.current.update(state="saved", **read(receipt))
+            else:
+                self.current.update(state="interrupted", message="録画中に Executor が再起動しました")
+            self.save()
 
     def save(self):
         write(self.directory / "teaching.json", self.current)

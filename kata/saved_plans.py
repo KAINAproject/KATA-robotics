@@ -43,6 +43,20 @@ def save_result(path, result):
                      sha256=fingerprint([path.stem, result]), result=result))
 
 
+def matching_results(store, identity, revision, provenance):
+    """Return fingerprinted results with the same model input and teaching evidence."""
+    for path in sorted(store.glob("*.json")):
+        result = read_saved(path)
+        if result is None or result.get("model_revision", revision) != revision:
+            continue
+        plan = result.get("plan")
+        if (not isinstance(plan, dict) or plan.get("schema") != "kata-task-plan-v1"
+                or plan.get("input_sha256") != identity):
+            continue
+        if all(plan.get(key) == value for key, value in provenance.items() if key != "visual_source"):
+            yield result
+
+
 def legacy_results(directory, task_id, identity, profiles, provenance):
     """Offer compatible completed runs made before the shared plan store existed."""
     if any((directory.parent/"plans"/task_id).glob("*.json")):

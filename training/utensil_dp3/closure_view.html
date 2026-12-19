@@ -1,0 +1,23 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>茶筅の握り込み ｜ 右手の軌道比較</title>
+<style>
+*{box-sizing:border-box}body{background:#101a24;color:#edf7fa;font:15px/1.55 system-ui;margin:2vw auto;padding:0 3vw;max-width:1480px}
+header,nav,footer,.row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}h1{font-size:23px;margin:4px 0;flex:1}small,p,#info{color:#a9bdcb}small{letter-spacing:2px}button,select{background:#1d3040;color:white;border:1px solid #40566a;border-radius:7px;padding:7px 10px;font:inherit}
+nav{margin:14px 0}button,label,select{cursor:pointer}input{accent-color:#53ccca;vertical-align:middle}input[type=range]{flex:1;min-width:160px}
+main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(270px,1fr);gap:24px}#scene{height:59vh;min-height:440px;border-radius:12px;overflow:hidden;position:relative;background:#192d3c}
+#stamp{position:absolute;top:14px;left:16px;pointer-events:none;font-size:14px;color:#b3d2de}
+aside{display:grid;grid-template-rows:auto repeat(3,1fr);gap:6px}aside canvas{width:100%;height:13vh;min-height:97px}#score{font-size:21px;font-weight:600;color:#ffbe7d}
+footer{margin-top:15px}p{font-size:13px;margin:12px 0}#info{font-size:13px}#time{min-width:168px}#delta{font-variant-numeric:tabular-nums}
+@media(max-width:850px){main{display:block}#scene{height:48vh;min-height:320px}header,nav,footer{gap:8px}h1{min-width:95%}aside canvas{height:135px}aside{margin-top:15px}}
+</style>
+<small>KATA　 /　 茶筅　 /　 所作 11</small>
+<header><h1>握り込み中の右手</h1><select id="episode"></select><select id="method"></select><button id="view">全体表示</button></header>
+<nav><label style="color:#83dded"><input checked id="obs" type="checkbox"> 実測</label>
+<label style="color:#ffb46c"><input checked id="pred" type="checkbox"> 比較する動作</label>
+<label style="color:#cba6ff"><input id="fixed" type="checkbox"> 腕固定＋旧録画</label>
+<label><input checked id="cloud" type="checkbox"> D435</label><select id="moment"><option value="1">握り直前の点群</option><option value="0">初期点群</option></select></nav>
+<main><div id="scene"><div id="stamp"></div></div><aside><div><div id="score"></div><div id="delta"></div></div><canvas></canvas><canvas></canvas><canvas></canvas></aside></main>
+<footer><button id="play">再生</button><input type="range" id="tick" value="0" min="0" max="16"><span id="time"></span><button id="worst">位置差最大へ</button></footer>
+<p id="note"></p><div id="info"></div>
+<p>ドラッグで回転、ホイールで拡大。点群は入力時のまま固定。水色は関節実測の補間、橙は右掌の予測をオフラインIKで復元した腕と予測指、左腕は実測で補完。紫は開始姿勢の腕と旧録画の指。机面は実演ごとのD435推定値。各データの握り込みを16区間に揃えて比較し、再生はスロー表示。</p>
+<script>const DATA=/*PAYLOAD*/;</script><script>/*BUNDLE*/</script></html>

@@ -1,0 +1,19 @@
+{
+  "chasen": {
+    "name": "茶筅",
+    "target": "chasen",
+    "session": "20261210T111305Z-16c2555b_pick_up_tea_whisk"
+  },
+  "tall-tea-bowl": {
+    "name": "普通の茶碗（背の高い茶碗）",
+    "target": "right-cup",
+    "session": "20261210T113752Z-a286c9ca_pick_up_tall_tea_bowl",
+    "cup_rim_height_m": [0.065, 0.090]
+  },
+  "flat-tea-bowl": {
+    "name": "平たい茶碗",
+    "target": "right-cup",
+    "session": "20261210T113229Z-88fb6ea8_pick_up_flat_tea_bowl",
+    "cup_rim_height_m": [0.035, 0.065]
+  }
+}

@@ -1,4 +1,4 @@
-"""Identify view-only tabletop objects in aligned D435 color and depth samples."""
+"""Identify tabletop objects in aligned D435 color and depth samples."""
 import json
 
 import cv2
@@ -13,6 +13,8 @@ class TabletopDetector:
         self.catalog = json.loads((directory / "catalog.json").read_bytes())
         self.templates = {}
         for ident, spec in self.catalog.items():
+            if not spec["examples"]:
+                continue
             examples = []
             for ex in spec["examples"]:
                 patch = cv2.imread(str(directory / ex["file"]))
@@ -30,6 +32,10 @@ class TabletopDetector:
             image = cv2.resize(image, shape, interpolation=cv2.INTER_AREA)
             xyz = cv2.resize(xyz, shape, interpolation=cv2.INTER_NEAREST)
         found = {}
+        if "round_tray" in self.catalog:
+            center = round_tray_center(image, xyz, table, self.catalog["round_tray"]["size_m"])
+            if center is not None:
+                found["round_tray"] = center
         expected = expected or {}
         for ident, examples in self.templates.items():
             if task and not any(example["task"] == task for _, example in examples):
@@ -71,6 +77,89 @@ class TabletopDetector:
                                 if axis is not None:
                                     directions[ident] = axis
         return found
+
+
+def caddy_tray_center(image, rays, mount, plane, size):
+    """Project the visible rim to the measured tabletop plus the tray thickness."""
+    normal = np.asarray(plane["normal"], float)
+    normal /= np.linalg.norm(normal)
+    y = np.cross(normal, [1., 0., 0.])
+    y /= np.linalg.norm(y)
+    table = np.eye(4)
+    table[:3, :3] = np.column_stack((np.cross(y, normal), y, normal))
+    table[:3, 3] = normal * (size[2] - plane["plane_offset"])
+    origin = mount[:3, 3]
+    direction = rays @ mount[:3, :3].T
+    denom = direction @ normal
+    scale = ((table[:3, 3] - origin) @ normal) / np.where(denom < -1e-5, denom, np.nan)
+    projected = origin + direction * scale[..., None]
+    # Fill narrow highlights that otherwise split the lacquer rim into arcs.
+    kernel = max(3, round(image.shape[1] * .023) | 1)
+    clean = cv2.morphologyEx(image, cv2.MORPH_OPEN, np.ones((kernel, kernel), np.uint8))
+    return round_tray_center(clean, projected, table, [*size[:2], 0.])
+
+
+def tray_seed(rim, radius):
+    """Ignore connected fingers and utensils when seeding the projected rim."""
+    center = np.array(cv2.minEnclosingCircle(cv2.convexHull(rim.astype(np.float32)))[0])
+    # Use widely separated pairs on the contour to seed a fixed-radius fit.
+    sample = rim[::max(1, len(rim)//48)]
+    i, j = np.triu_indices(len(sample), 1)
+    chord = sample[j] - sample[i]
+    length = np.linalg.norm(chord, axis=1)
+    good = (length > radius) & (length < 2*radius)
+    mid = (sample[i[good]] + sample[j[good]]) / 2
+    off = chord[good][:, ::-1] * [-1, 1] * np.sqrt((radius/length[good])**2 - .25)[:, None]
+    seeds = np.vstack([center, mid + off, mid - off])
+    d2 = ((seeds[:, None] - sample)**2).sum(axis=2)
+    return seeds[np.argmax((np.abs(np.sqrt(d2)-radius) < .008).sum(axis=1))]
+
+
+def round_tray_center(image, xyz, table, size):
+    """Fit the dark tray rim on the tabletop, ignoring cropped edges and utensils."""
+    radius = size[0] / 2
+    dark = (image.max(axis=2) < 75).astype(np.uint8)
+    contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    local = (xyz - table[:3, 3]) @ table[:3, :3]
+    y, x = np.where(np.isfinite(local).all(2) & (np.abs(local[..., 2]) < .012))
+    if len(x) < 100:
+        return None
+    # The black surface can have depth holes. Project the rim using nearby table samples.
+    # Projected rays already lie on the same plane. A distributed subset suffices
+    # for its homography. Keep all samples for the rim and interior checks.
+    step = max(1, len(x) // 2048) if size[2] == 0 else 1
+    u, v = x[::step], y[::step]
+    plane, _ = cv2.findHomography(np.column_stack((u, v)), local[v, u, :2], cv2.RANSAC, .007)
+    if plane is None:
+        return None
+    h, w = dark.shape
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        if cv2.contourArea(contour) < 900:
+            break
+        uv = contour[:, 0]
+        uv = uv[((uv > 0) & (uv < [w-1, h-1])).all(1)]
+        if len(uv) < 75:
+            continue
+        rim = cv2.perspectiveTransform(uv[:, None].astype(float), plane)[:, 0]
+        center = (tray_seed(rim, radius) if size[2] == 0 else
+                  np.array(cv2.minEnclosingCircle(rim.astype(np.float32))[0]))
+        for _ in range(5):
+            offsets = rim - center
+            distances = np.linalg.norm(offsets, axis=1)
+            keep = np.abs(distances - radius) < .025
+            if keep.sum() < 60:
+                break
+            center += np.linalg.lstsq(offsets[keep] / distances[keep, None],
+                                      distances[keep] - radius, rcond=None)[0]
+        delta = rim - center
+        edge = delta[np.abs(np.linalg.norm(delta, axis=1) - radius) < .012]
+        sectors = np.floor(np.arctan2(edge[:, 1], edge[:, 0]) * 12 / np.pi)
+        if len(edge) < .55 * len(rim) or len(np.unique(sectors)) < 13:
+            continue
+        inside = np.linalg.norm(local[y, x, :2] - center, axis=1) < radius * .9
+        if inside.sum() >= 80 and dark[y[inside], x[inside]].mean() > .65:
+            return table[:3, 3] + table[:3, :3] @ np.r_[center, size[2]/2]
+    return None
 
 
 def spout_direction(patch, roi, xyz, line, center):
@@ -137,7 +226,7 @@ class ToolTracks:
                                else track["center"])
         return expected
 
-    def update(self, detections, stamp, palms, held, *, observation_times=None, poses=None):
+    def update(self, detections, stamp, palms, held, *, observation_times=None, poses=None, accepted=()):
         for ident in self.tracks.keys() | detections.keys():
             track = self.tracks.get(ident)
             side = held.get(ident)
@@ -154,11 +243,11 @@ class ToolTracks:
             center = detections.get(ident)
             fit = (poses or {}).get(ident) if center is not None else None
             observed_at = (observation_times or {}).get(ident, stamp)
-            if center is not None and track and int(observed_at) < int(track["seen"]):
+            if center is not None and ident not in accepted and track and int(observed_at) < int(track["seen"]):
                 center = None
-            if center is not None and predicted is not None and np.linalg.norm(center - predicted) > .14:
+            if center is not None and ident not in accepted and predicted is not None and np.linalg.norm(center - predicted) > .14:
                 center = None
-            if track and center is not None and grip is None and np.linalg.norm(center-track["center"]) > .11:
+            if track and center is not None and ident not in accepted and grip is None and np.linalg.norm(center-track["center"]) > .11:
                 previous, count = self.reacquire.get(ident, (center, 0))
                 count = count + 1 if np.linalg.norm(center-previous) < .035 else 1
                 self.reacquire[ident] = (center, count)
@@ -180,7 +269,7 @@ class ToolTracks:
             hand_rotation = hand[:3,:3] @ grip[2] if grip and hand is not None and grip[2] is not None else None
             if fit is not None and center is not None:
                 fit_stamp = fit.get("timestamp_ns", observed_at)
-                if int(fit_stamp) < int(track.get("pose_seen", 0)):
+                if ident not in accepted and int(fit_stamp) < int(track.get("pose_seen", 0)):
                     fit = None
             else:
                 fit = None
@@ -193,19 +282,20 @@ class ToolTracks:
                 if prior is not None:
                     measured = equivalent_rotation(measured, prior, order)
                 # During a known rigid grasp reject depth fits on an occluding hand.
-                if hand_rotation is not None and Rotation.from_matrix(hand_rotation.T @ measured).magnitude() > .32:
+                if ident not in accepted and hand_rotation is not None and Rotation.from_matrix(hand_rotation.T @ measured).magnitude() > .32:
                     fit = None
             if fit is not None:
                 track.update(rotation=measured, pose_seen=fit_stamp, orientation_source=fit.get("method", "mesh_fit"),
-                             constraint=fit["orientation_constraint"], fit_rmse_m=fit["fit_rmse_m"])
+                             constraint=fit["orientation_constraint"], fit_rmse_m=fit.get("fit_rmse_m"),
+                             model_size_m=fit.get("model_size_m"))
             elif hand_rotation is not None:
                 track.update(rotation=hand_rotation, orientation_source="hand_estimate")
             elif "rotation" in track:
-                track["orientation_source"] = ("last_seen" if track["orientation_source"] in {"mesh_fit","mesh_landmarks","rim_fit","table_support","last_seen"}
-                                               else "last_estimate")
+                track["orientation_source"] = ("last_estimate" if track["orientation_source"] in {"hand_estimate","last_estimate"}
+                                               else "last_seen")
             if grip and hand is not None and center is not None:
                 relative = grip[2]
-                if relative is None and "rotation" in track:
+                if (relative is None or ident in accepted) and "rotation" in track:
                     relative = hand[:3,:3].T @ track["rotation"]
                 self.hands[ident] = (side, hand[:3,:3].T @ (center-hand[:3,3]), relative)
         return self.objects()
@@ -214,15 +304,18 @@ class ToolTracks:
         objects = []
         for ident in sorted(self.tracks):
             track, spec = self.tracks[ident], self.catalog[ident]
-            p, half = track["center"], np.asarray(spec["size_m"]) / 2
+            size = track.get("model_size_m") or spec["size_m"]
+            p, half = track["center"], np.asarray(size) / 2
             obj = dict(id=ident, label=spec["label"], position_m=p.round(4).tolist(),
                        bounds_m=np.round([p-half,p+half],4).tolist(),
                        position_source=track["source"], observed_ns=str(track["seen"]))
             if "yaw_symmetry_order" in spec:
-                obj["model_size_m"] = spec["size_m"]
+                obj["model_size_m"] = size
             if "rotation" in track:
                 obj.update(orientation_xyzw=Rotation.from_matrix(track["rotation"]).as_quat().round(7).tolist(),
                            orientation_source=track["orientation_source"], orientation_constraint=track["constraint"],
-                           orientation_observed_ns=str(track["pose_seen"]), fit_rmse_m=track["fit_rmse_m"])
+                           orientation_observed_ns=str(track["pose_seen"]))
+                if track["fit_rmse_m"] is not None:
+                    obj["fit_rmse_m"] = track["fit_rmse_m"]
             objects.append(obj)
         return objects

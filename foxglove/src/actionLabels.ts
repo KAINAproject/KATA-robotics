@@ -1,5 +1,6 @@
 import * as skillCatalog from "../../library/skills.json";
 import * as cupRecipe from "../../library/tasks/sadocupyakan-v2.json";
+import { runFailureText } from "../../web/motion-check.js";
 import type { Call, Run } from "./types";
 
 const hands: Record<string, string | undefined> = { right: "右手", left: "左手" };
@@ -81,6 +82,12 @@ export function callTitle(call: Call, previous?: Call, recipe?: string): string 
   return actionLabel(call, callTask(call), previous, recipe) ?? call.name;
 }
 
+export function callHistory(calls: Call[], children: boolean) {
+  const list = calls.filter(call => children || !call.parent || call.module === "qwen-model");
+  const visible = list.filter((call, i) => i >= list.length - 5 || call.module === "qwen-model");
+  return { total: list.length, visible: visible.reverse() };
+}
+
 export function errorLabel(message: string): string {
   return message
     .replaceAll("手首DP（right）", "右手の微調整")
@@ -90,9 +97,10 @@ export function errorLabel(message: string): string {
 }
 
 export function runNote(run: Run, previous?: Call): string {
+  if (run.preflight?.state === "checking" && run.state === "running") return run.message || "全動作を事前チェック中";
+  if (run.state === "error") return errorLabel(runFailureText(run));
   if (run.state === "complete" && run.action === "start") return "一連の動作が完了しました";
   const message = run.message ?? "";
-  if (run.state === "error") return errorLabel(message);
   if (run.state !== "running" || !run.skill) return message;
   const task = run.current_actions?.map((action) => action.name).join("・") ?? taskFromLabel(message);
   return actionLabel(run, task, previous, run.task) ?? message;

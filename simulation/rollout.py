@@ -4,7 +4,9 @@ import argparse
 from collections import deque
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
+import re
 
 import cv2
 import mujoco
@@ -12,6 +14,7 @@ import numpy as np
 import torch
 
 from kata import taught
+from kata.motion_diagnosis import MOVES, axis_index, destination
 from kata.grasp_geometry import GraspConvergence, grasp_window
 from kata.trajectory.grasp_path import grasp_waypoint, root_path
 from kata.trajectory.taught_replay import rejoin_section
@@ -23,6 +26,8 @@ from .camera_comparison import save_comparison
 from .policy import InvalidPrediction, Policy
 from .scene import LIBRARY, TOOLS, build
 from .video import Movie, Views
+from .wrist_camera import adjusted_mount
+from .trials import DIAGNOSABLE, gpu_slot, write_json
 
 
 class Physics:
@@ -56,7 +61,7 @@ class Physics:
             self.data.ctrl[self.actuators] = self.signs * (start + (target - start) * n / 5)
             mujoco.mj_step(self.model, self.data, nstep=10)
             mujoco.mj_forward(self.model, self.data)
-            samples.append((self.stamp(), self.palm(side)[:3, 3].copy()))
+            samples.append((self.stamp(), self.palm(side).copy()))
         self.command = target.copy()
         return samples
 
@@ -78,15 +83,28 @@ class Physics:
         return count
 
 
+def correction_commands(sim, side, move):
+    hand = ("right", "left")[side]
+    index, _ = axis_index(hand, move)
+    goal = sim.command.copy()
+    goal[index] = destination(sim.joints().tolist(), hand, move)[index]
+    joint = sim.model.actuator_trnid[sim.actuators[index], 0]
+    value = goal[index] * sim.signs[index]
+    if sim.model.jnt_limited[joint] and not sim.model.jnt_range[joint, 0] <= value <= sim.model.jnt_range[joint, 1]:
+        raise ValueError("修正先がロボットモデルの関節可動域を外れます")
+    return np.linspace(sim.command.copy(), goal, 7)[1:]
+
+
 def rollout(args):
     config = json.loads((LIBRARY / "profiles/sadocomplete.json").read_text())
     spec = grasp_window(config, args.target)
-    commands = taught.asset(config, "trajectory.npz")["commands"]
+    commands = taught.trajectory(config)["commands"]
     first = spec["start_frame"]
     start = max(0, first - 24)
     side = ("right", "left").index(spec["side"])
     ident = TOOLS[args.target]
     wrist = json.loads(Path(__file__).with_name("wrist_mounts.json").read_text())
+    wrist[spec["side"]] = adjusted_mount(wrist[spec["side"]], args.view_rotation_deg)
     model, scene = build(config, start, args.target, np.array([args.dx, args.dy, 0.0]), wrist)
     sim = Physics(model, commands[start])
     solver = TablePinocchioIK(np.eye(4), config["ik"])
@@ -94,9 +112,10 @@ def rollout(args):
         np.testing.assert_allclose(sim.palm(h), solver.forward(sim.joints())[h], atol=2e-5)
     policy = Policy(config, args.target, args.mask)
     output = Path("/output") / (
-        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + "-" + args.target + "-" + args.mask
+        (args.operator_time or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ"))
+        + "-" + args.target + "-" + args.mask
     )
-    output.mkdir(parents=True)
+    output.mkdir(parents=True, exist_ok=bool(args.operator_time))
     print("Simulation output:", output, flush=True)
     views = Views(model, sim.data, ident, spec["side"])
     movie = Movie(output / "rollout.mp4", config["reference"]["fps"])
@@ -109,6 +128,10 @@ def rollout(args):
     peak_z = started_z
     status = "step_limit"
     last_image = None
+    entry_distance = None
+
+    def stop_requested():
+        return args.operator_time and (output / "stop.request").exists()
 
     def capture(phase, path=None, mask=None, rgb=None):
         nonlocal last_image, peak_z, touched_frames
@@ -134,13 +157,21 @@ def rollout(args):
             cv2.imwrite(str(output / "scene.jpg"), cv2.cvtColor(last_image, cv2.COLOR_RGB2BGR))
         entry = dict(
             time_s=round(sim.data.time, 5),
-            phase=phase,
+            phase=phase, command=sim.command.tolist(), measured=sim.joints().tolist(),
             palm_xyz_m=palm[:3, 3].tolist(),
             object_xyz_m=xyz.tolist(),
             object_quat_wxyz=sim.data.body(ident).xquat.tolist(),
             distance_to_taught_grasp_m=distance,
             hand_object_contacts=contacts,
         )
+        if args.operator_time:
+            pending = output / "live.tmp.jpg"
+            if not cv2.imwrite(str(pending), cv2.cvtColor(last_image, cv2.COLOR_RGB2BGR),
+                               [cv2.IMWRITE_JPEG_QUALITY, 82]):
+                raise OSError("Could not write the live frame")
+            pending.replace(output / "live.jpg")
+            write_json(output / "progress.json", dict(frame=len(log) + 1, phase=phase,
+                       sim_seconds=entry["time_s"], predictions=predictions))
         log.append(entry)
         return entry
 
@@ -158,6 +189,8 @@ def rollout(args):
     try:
         comparison = save_comparison(output, config, spec, model, sim, views.wrist)
         for frame in range(start, first):
+            if stop_requested():
+                break
             if frame == first - 1:
                 rgb, mask, _ = observe()
                 capture("REFERENCE", mask=mask, rgb=rgb)
@@ -165,11 +198,31 @@ def rollout(args):
                 capture("REFERENCE")
             sim.advance(commands[frame + 1], side)
         # A recording that starts inside the entry radius still needs two real simulated observations.
-        if not pair:
+        if not pair and not stop_requested():
             observe()
             sim.advance(sim.command, side)
         entry_offset = solver.forward(sim.command)[side] @ np.linalg.inv(sim.palm(side))
-        for tick in range(args.steps):
+        corrections = iter(args.corrections)
+        pending_move = next(corrections, None)
+        tick = round_predictions = 0
+        while tick < args.steps or (pending_move and abs(sim.data.time-pending_move["at_s"]) < .001):
+            if stop_requested():
+                break
+            if pending_move and sim.data.time + .001 >= pending_move["at_s"]:
+                if abs(sim.data.time-pending_move["at_s"]) > .001:
+                    raise ValueError("元の試行と修正動作の時刻が一致しません")
+                pair.clear()
+                for command in correction_commands(sim, side, pending_move["move"]):
+                    rgb, mask, diag = observe()
+                    capture("ROBOT CORRECTION", rgb=rgb, mask=mask).update(diag)
+                    sim.advance(command, side)
+                gate = GraspConvergence(config["grasp_control"], spec["grasp_xyz_m"], config["reference"]["fps"])
+                entry_offset = solver.forward(sim.command)[side] @ np.linalg.inv(sim.palm(side))
+                tick = misses = round_predictions = 0
+                pending_move = next(corrections, None)
+            if entry_distance is None:
+                entry_distance = float(np.linalg.norm(sim.palm(side)[:3, 3] - spec["grasp_xyz_m"]))
+            tick += 1
             rgb, mask, diagnostics = observe()
             if not mask.any():
                 misses += 1
@@ -197,8 +250,10 @@ def rollout(args):
                 )
             )
             predictions += 1
+            round_predictions += 1
             goals = root_path(pair[-1][2], predicted)
-            check = gate.update(sim.stamp(), sim.palm(side)[:3, 3], predicted[0])
+            pose = sim.palm(side)
+            check = gate.update(sim.stamp(), pose[:3, 3], predicted[0], rotation=pose[:3, :3])
             row = capture("AI REFINEMENT", path=goals[:, :3, 3], mask=mask, rgb=rgb)
             row.update(
                 prediction_local=predicted.tolist(),
@@ -210,9 +265,13 @@ def rollout(args):
             if predictions == 1:
                 cv2.imwrite(str(output / "prediction.jpg"), cv2.cvtColor(last_image, cv2.COLOR_RGB2BGR))
             if check["converged"]:
+                check["warning"] = check["distance_m"] > gate.radius or check["translation_m"] > gate.translation
+                if check["warning"]:
+                    logging.warning("掌の静止を確認。教示との差 %.1f mm、予測移動量 %.1f mm",
+                                    check["distance_m"] * 1000, check["translation_m"] * 1000)
                 status = "converged"
                 break
-            reference = commands[min(first + predictions, spec["preclosure_frame"])]
+            reference = commands[min(first + round_predictions, spec["preclosure_frame"])]
             try:
                 command, goal = grasp_waypoint(
                     solver,
@@ -223,23 +282,28 @@ def rollout(args):
                     predicted,
                     cup=config["cup_pick"] if spec["policy"] == "cup_path" else None,
                     entry_offset=entry_offset,
-                    tick=predictions - 1,
+                    tick=round_predictions - 1,
                 )
             except IKError as exc:
                 row["error"] = str(exc)
                 status = "ik_error"
                 break
             row["applied_goal_xyz_m"] = goal[:3, 3].tolist()
-            for stamp, xyz in sim.advance(command, side)[:-1]:
-                gate.observe(stamp, xyz)
+            for stamp, pose in sim.advance(command, side)[:-1]:
+                gate.observe(stamp, pose[:3, 3], rotation=pose[:3, :3])
         if status == "converged":
             frame = spec["grasp_frame"]
             blend = config["rejoin_frames"]
             section = rejoin_section(commands[frame : frame + blend + 15], sim.command, blend)
             for ref in section[1:]:
+                if stop_requested():
+                    break
                 sim.advance(ref, side)
                 capture("REFERENCE AFTER CONVERGENCE")
+        if stop_requested():
+            status = "stopped"
         final_labels = {
+            "stopped": "STOP: OPERATOR",
             "converged": "CONVERGED",
             "step_limit": "STOP: STEP LIMIT",
             "ik_error": "STOP: IK ERROR",
@@ -247,6 +311,11 @@ def rollout(args):
             "target_not_detected": "STOP: NO DETECTION",
         }
         capture(final_labels[status])
+        if status in DIAGNOSABLE:
+            state = mujoco.mjtState.mjSTATE_INTEGRATION
+            values = np.empty(mujoco.mj_stateSize(model, state))
+            mujoco.mj_getState(model, sim.data, values, state)
+            np.savez_compressed(output / "stopped-physics.npz", state=values, command=sim.command)
         for _ in range(9):
             movie.frame(last_image)
     finally:
@@ -254,18 +323,19 @@ def rollout(args):
         views.close()
     summary = dict(
         status=status,
-        target=args.target,
+        target=args.target, corrections=args.corrections,
         side=spec["side"],
-        mask_source=args.mask,
+        mask_source=args.mask, ik_settings=config["ik"],
         seed=156,
         offset_xy_m=[args.dx, args.dy],
         reference_entry_frame=first,
         reference_start_frame=start,
+        kettle_arm_reference=spec.get("arm_reference"),
         grasp_xyz_m=spec["grasp_xyz_m"],
         predictions=predictions,
         sim_seconds=round(sim.data.time, 3),
         step_limit=args.steps,
-        entry_distance_m=next(r["distance_to_taught_grasp_m"] for r in log if r["phase"] != "REFERENCE"),
+        entry_distance_m=entry_distance,
         final_distance_m=log[-1]["distance_to_taught_grasp_m"],
         hand_contact_frames=touched_frames,
         max_object_rise_m=peak_z - started_z,
@@ -274,9 +344,13 @@ def rollout(args):
         encoder_sha256=config["encoder_sha256"],
         mask_sha256=spec["mask_sha256"] if args.mask == "rgb" else None,
         mujoco=mujoco.__version__,
-        wrist_mount=wrist[spec["side"]],
+        wrist_mount=wrist[spec["side"]], view_rotation_deg=args.view_rotation_deg,
         wrist_camera=views.wrist.metadata, camera_comparison=comparison,
         **scene,
+    )
+    summary["predictions_with_overlap"] = sum(
+        (r["visible_pixels"] > 0 if args.mask == "sim" else r.get("mask_iou", 0) > 0)
+        for r in log if r["phase"] == "AI REFINEMENT"
     )
     ious = [r["mask_iou"] for r in log if "mask_iou" in r]
     if ious:
@@ -292,6 +366,8 @@ def rollout(args):
     marker = output / "summary.json.tmp"
     marker.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
     marker.replace(output / "summary.json")
+    if args.operator_time and status in DIAGNOSABLE:
+        (output / "qwen.request").touch()
     print(json.dumps(summary, ensure_ascii=False), flush=True)
     return output
 
@@ -303,12 +379,28 @@ def main():
     parser.add_argument("--dx", type=float, default=0.0)
     parser.add_argument("--dy", type=float, default=0.0)
     parser.add_argument("--steps", type=int, default=60)
+    parser.add_argument("--view-rotation-deg", type=float, nargs=3, default=[0., 0., 0.], help=argparse.SUPPRESS)
+    parser.add_argument("--corrections", type=json.loads, default=[], help=argparse.SUPPRESS)
+    parser.add_argument("--operator-time", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.steps < 1 or not np.isfinite([args.dx, args.dy]).all():
+    if (not isinstance(args.corrections, list) or any(not isinstance(p, dict) or set(p) != {"at_s", "move"}
+            or p["move"] not in MOVES or not isinstance(p["at_s"], (int, float))
+            or not np.isfinite(p["at_s"]) or p["at_s"] < 0 for p in args.corrections)):
+        parser.error("Invalid robot correction")
+    if args.operator_time and not re.fullmatch(r"[0-9]{8}T[0-9]{6}\.[0-9]{6}Z", args.operator_time):
+        parser.error("Invalid operator trial timestamp")
+    if args.steps < 1 or not np.isfinite([args.dx, args.dy, *args.view_rotation_deg]).all():
         parser.error("Expected a positive step count and finite metre offsets")
     cv2.setNumThreads(1)
     torch.set_num_threads(2)
-    rollout(args)
+    try:
+        with gpu_slot(Path("/kata-gpu-slot")):
+            rollout(args)
+    except Exception as exc:
+        if args.operator_time:
+            directory = Path("/output") / f"{args.operator_time}-{args.target}-{args.mask}"
+            write_json(directory / "error.json", {"message": f"{type(exc).__name__}: {exc}"})
+        raise
 
 
 if __name__ == "__main__":

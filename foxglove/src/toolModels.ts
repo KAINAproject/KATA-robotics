@@ -79,6 +79,12 @@ export function placeTool(model: ToolModel, obj: ObservedObject, bounds: T.Box3)
     const ratios = bounds.getSize(new T.Vector3()).divide(model.size);
     instance.scale.setScalar(Math.min(ratios.x, ratios.y, ratios.z));
   }
+  if (obj.model_anchor_m?.length === 3 && obj.model_anchor_m.every(Number.isFinite)) {
+    // The incoming XYZ locates a point on the calibrated mesh. Put that point
+    // at the group origin before the hand rotation is applied.
+    const pivot = new T.Vector3(...obj.model_anchor_m).divide(instance.scale);
+    instance.children[0]!.position.sub(pivot);
+  }
   instance.position.set(...obj.position_m);
   orientTool(instance, obj);
   return instance;

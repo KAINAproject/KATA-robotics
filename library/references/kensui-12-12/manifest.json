@@ -1,0 +1,26 @@
+{
+  "session": "Kensui12_12",
+  "session_id": "20261212T094218Z-5cf6ae60",
+  "episode": 0,
+  "recording_manifest_sha256": "0abe39e60895d48548e268e106c3c722c0927bf8cd1c1b1dde5f2c5086caab1d",
+  "parts": [
+    "23ec6c9fa3b1f9825c0c2abba06b700ecb17864e120de0c3fe5a319768f86176"
+  ],
+  "origin_ns": 1797068538351330650,
+  "last_timestamp_ns": 1797068558702085569,
+  "fps": 50,
+  "frames": 1019,
+  "source_topic": "/joint_states",
+  "source_clock": "mcap_log_time",
+  "units": "rad",
+  "samples": 2034,
+  "first_joint_ns": 1797068538369319745,
+  "last_joint_ns": 1797068558696668962,
+  "max_gap_ns": {
+    "/joint_states": 41122430
+  },
+  "resampling": "linear interpolation, endpoint hold",
+  "sha256": {
+    "trajectory.npz": "a8759155ccb712025913ce5e20d00e8aa43c2825c38e2f33fd0fb40bf003a3f5"
+  }
+}

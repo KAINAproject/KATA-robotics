@@ -1,0 +1,26 @@
+{
+  "session": "CupCatchRealRight",
+  "episode": 1,
+  "session_id": "20261218T055244Z-e05b0ab5",
+  "parts": [
+    "e57364b04a5cf7cc7a768521c2b42fdd2fc58bde2d3c3c1693b012af8c66cb46"
+  ],
+  "origin_ns": 1797573174161282249,
+  "fps": 50,
+  "frames": 1101,
+  "source_topic": "/joint_states",
+  "units": "rad",
+  "recording_manifest_sha256": "a7d9ac496f52147871080cc5e15dcb77dc2cbda972a96182d77bc322f412b7d0",
+  "right_rejoin_ticks": [
+    990,
+    1100
+  ],
+  "left_source_sha256": "4e94335608a7149232c2b2d442ce5b97e0ee7ff9836db3fbc61c529e0fd14379",
+  "left_ceremony_frames": [
+    0,
+    330
+  ],
+  "sha256": {
+    "trajectory.npz": "5c4b68fca59ad02f96302fa79382bc1819654d996792b85f85b059ee3e3f3272"
+  }
+}

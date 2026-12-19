@@ -1,0 +1,63 @@
+{
+  "ee_frame": "R_shoulder_pitch_v4.0",
+  "reference_sha256": "ac54ff3b3c7bf486e58a71e59ea83d4b04c961bde6bb1d1e445990ccb7b5883e",
+  "session": "sadoCompletev0.1",
+  "episode": 6,
+  "approach_frame": 2120,
+  "grasp_frame": 2246,
+  "carry_frame": 2281,
+  "recorded_until_frame": 2295,
+  "side": "right",
+  "landmark": "lid_center",
+  "lid_height_m": [
+    0.042,
+    0.098
+  ],
+  "min_match_score": 0.76,
+  "min_score_margin": 0.055,
+  "templates": [
+    {
+      "file": "original-lid.png",
+      "sha256": "d3dfed68a75cff88b9718b9a3dfeff20e3f2f9b1c9094caa5cfba377931eb06b",
+      "session": "sadoCompletev0.1",
+      "episode": 6,
+      "timestamp_ns": 1796282325746728863,
+      "mcap_sha256": "1479ff5829dede2419d62e28e88f1f3eca39151dd5bbfcf053268acd7151e095",
+      "lid_pixel": [
+        617,
+        261
+      ]
+    },
+    {
+      "file": "december-lid.png",
+      "sha256": "23c266f8d8f1a99eb85aa866f447b3dbe13039543dbed373abea3e3c1ae12efb",
+      "session": "CupAndYakan12_12",
+      "episode": 2,
+      "timestamp_ns": 1797067813598557731,
+      "mcap_sha256": "d8aeedef21ec04e01c9c40ab9469e3e8e12f2be3b466537328b3767cf95bf947",
+      "lid_pixel": [
+        641,
+        312
+      ]
+    }
+  ],
+  "lid_xyz_m": [
+    0.4681946933269501,
+    0.08244053274393082,
+    -0.3751232326030731
+  ],
+  "grasp_joint_state_ns": 1796282338328794838,
+  "grasp_mcap_sha256": "1479ff5829dede2419d62e28e88f1f3eca39151dd5bbfcf053268acd7151e095",
+  "measured_palm_xyz_m": [
+    0.39390690981006504,
+    0.038422339179447894,
+    -0.329439276920129
+  ],
+  "palm_from_lid_m": [
+    -0.07428778351688503,
+    -0.04401819356448292,
+    0.045683955682944144
+  ],
+  "tracking_tolerance_m": 0.012,
+  "max_correction_m": 0.045
+}
